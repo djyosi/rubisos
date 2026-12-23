@@ -216,6 +216,7 @@ function viewIncidentDetail(alertId) {
         const response = myResponses.get(alertId);
         if (response !== 'decline') {
             if (response === 'arrived') document.getElementById('myResponseETA').textContent = '📍 You have arrived!';
+            document.getElementById('incidentWithdrawBtn').style.display = response === 'arrived' ? 'none' : 'block';
             document.getElementById('incidentResponseButtons').style.display = 'none';
             document.getElementById('incidentMyResponse').style.display = 'block';
             document.getElementById('incidentDeclined').style.display = 'none';
@@ -271,6 +272,7 @@ async function respondToIncident(response) {
         if (!trip) return;
         document.getElementById('incidentSenderPhone').textContent = trip.senderPhone;
         
+        document.getElementById('incidentWithdrawBtn').style.display = 'block';
         document.getElementById('incidentResponseButtons').style.display = 'none';
         document.getElementById('incidentMyResponse').style.display = 'block';
         document.getElementById('incidentDeclined').style.display = 'none';
@@ -312,8 +314,8 @@ async function markArrivedAtIncident() {
     if (!alert) return;
     if (!await markArrived(alert.alertId)) return;
 
-    saveResponse(alert.alertId, 'arrived');
     document.getElementById('myResponseETA').textContent = '📍 You have arrived!';
+    document.getElementById('incidentWithdrawBtn').style.display = 'none';
 
     const myResponder = alert.responders?.find(r => r.name === (currentUser?.name || 'You'));
     if (myResponder) myResponder.status = 'arrived';
@@ -322,3 +324,12 @@ async function markArrivedAtIncident() {
 
 // Add to initApp function:
 // loadSavedResponses();
+async function withdrawFromIncident() {
+    const alert = activeLiveAlerts.find(a => a.alertId === currentIncidentId);
+    if (!alert || !await withdraw(alert.alertId)) return;
+
+    alert.responders = (alert.responders || []).filter(r => r.name !== currentUser?.name);
+    renderIncidentResponders(alert);
+    document.getElementById('incidentMyResponse').style.display = 'none';
+    document.getElementById('incidentDeclined').style.display = 'block';
+}

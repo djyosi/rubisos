@@ -19,11 +19,11 @@ after(async () => {
     server?.stop();
 });
 
-async function login(t, name) {
+async function login(t, name, geolocation = { latitude: 51.5, longitude: -0.1 }) {
     const phone = nextPhone();
     await server.signUp(phone, name);
     const context = await browser.newContext({
-        geolocation: { latitude: 51.5, longitude: -0.1 }, permissions: ['geolocation']
+        geolocation, permissions: ['geolocation']
     });
     t.after(() => context.close());
     const page = await context.newPage();
@@ -53,22 +53,54 @@ async function sendSOS(page) {
 const pushesTo = endpoint => [...server.log().matchAll(/PUSH (\S+) (.*)/g)]
     .filter(m => m[1] === endpoint).map(m => JSON.parse(m[2]));
 
-test('sound is unlocked by a tap before any alert, and the alarm repeats until answered', async t => {
-    const [sender, helper] = await Promise.all([login(t, 'Amy'), login(t, 'Bo')]);
-    assert.equal(await helper.evaluate(() => audioContext && audioContext.state), 'running');
-    await sendSOS(sender);
-    await helper.locator('#incomingAlertModal.active').waitFor();
-    assert.equal(await helper.evaluate(() => alarmTimer !== null), true);
-    await helper.click('#declineAlertBtn');
-    assert.equal(await helper.evaluate(() => alarmTimer), null);
+// What the siren is really doing, not only whether it was started
+const sirenIsHeard = page => page.evaluate(async () => {
+    const position = siren.currentTime;
+    await new Promise(r => setTimeout(r, 300));
+    return !siren.paused && !siren.muted && siren.currentTime !== position;
 });
 
-test('after a reload the app asks for a tap to turn sound on', async t => {
-    const page = await login(t, 'Cy');
-    await page.evaluate(() => { audioContext = null; updateSoundHint(); });
-    await page.locator('#soundHint').waitFor();
-    await page.click('#userNameDisplay');
-    await page.locator('#soundHint').waitFor({ state: 'hidden' });
+test('the siren sounds when an alert arrives, until it is answered', async t => {
+    const [sender, helper] = await Promise.all([login(t, 'Amy'), login(t, 'Bo')]);
+    assert.equal(await sirenIsHeard(helper), false);
+    await sendSOS(sender);
+    await helper.locator('#incomingAlertModal.active').waitFor();
+    await helper.waitForTimeout(300);
+    assert.equal(await sirenIsHeard(helper), true);
+    await helper.waitForTimeout(1000);
+    assert.match(server.log(), /Siren: playing/);
+    await helper.click('#declineAlertBtn');
+    assert.equal(await sirenIsHeard(helper), false);
+});
+
+test('a blocked siren asks for a tap, and that tap starts it', async t => {
+    const [sender, helper] = await Promise.all([login(t, 'Cy'), login(t, 'Cleo')]);
+    await helper.evaluate(() => {
+        // Like an iPhone: no sound without a tap since the page was opened
+        soundReady = false;
+        updateSoundHint();
+        const play = siren.play.bind(siren);
+        let tapped = false;
+        document.addEventListener('click', () => { tapped = true; }, { capture: true, once: true });
+        window.addEventListener('click', () => { tapped = true; }, { capture: true, once: true });
+        siren.play = () => tapped ? play() : Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+    });
+    await helper.locator('#soundHint').waitFor();
+    await sendSOS(sender);
+    await helper.locator('#alarmHint').waitFor();
+    await helper.click('#alertSender');
+    await helper.locator('#alarmHint').waitFor({ state: 'hidden' });
+    assert.equal(await sirenIsHeard(helper), true);
+});
+
+test('the siren can be tried from Settings', async t => {
+    const page = await login(t, 'Cora');
+    await page.evaluate(() => navigateTo('settings'));
+    await page.click('#testSirenBtn');
+    await page.waitForTimeout(300);
+    assert.equal(await sirenIsHeard(page), true);
+    await page.waitForTimeout(3000);
+    assert.equal(await sirenIsHeard(page), false);
 });
 
 test('a helper whose app is closed gets a push, and sees the alert on opening the app', async t => {
@@ -247,4 +279,62 @@ test('arriving is not confirmed when the server did not hear it', async t => {
     await helper.click('#markArrivedBtn');
     await helper.locator('#toast', { hasText: 'Please try again' }).waitFor();
     await helper.locator('#navigationModal.active').waitFor();
+});
+
+test('a helper who can no longer come tells the sender, and others are asked at once', async t => {
+    const [sender, helper] = await Promise.all([login(t, 'Tia'), login(t, 'Uri')]);
+    const further = await login(t, 'Vic', { latitude: 51.518, longitude: -0.1 }); // 2 km away
+    const endpoint = 'https://web.push.apple.com/tia';
+    await subscribe(sender.token, endpoint);
+    helper.on('dialog', dialog => dialog.accept());
+    await sendSOS(sender);
+    await helper.click('#acceptAlertBtn');
+    const entry = sender.locator('#respondersList .responder-item', { hasText: 'Uri' });
+    await entry.waitFor();
+    assert.equal(await further.locator('#incomingAlertModal.active').count(), 0);
+
+    await helper.click('#withdrawBtn');
+    await entry.waitFor({ state: 'detached' });
+    await sender.locator('#toast', { hasText: /Uri can no longer come. Nobody else is coming yet: \d+ more helpers? alerted/ }).waitFor();
+    assert.match(pushesTo(endpoint).at(-1).body, /Uri can no longer come/);
+    await further.locator('#incomingAlertModal.active').waitFor();
+    assert.equal(await helper.locator('#navigationModal.active').count(), 0);
+
+    await helper.reload(); // they said no: do not alarm them again
+    await helper.locator('#connectionBar.connected').waitFor({ state: 'attached' });
+    await helper.waitForTimeout(500);
+    assert.equal(await helper.locator('#incomingAlertModal.active').count(), 0);
+});
+
+test('a helper can withdraw from Live Alerts, and can change their mind again', async t => {
+    const [sender, helper, other] = await Promise.all([login(t, 'Wes'), login(t, 'Xena'), login(t, 'Yan')]);
+    helper.on('dialog', dialog => dialog.accept());
+    await sendSOS(sender);
+    await other.click('#acceptAlertBtn');
+    await helper.click('#acceptAlertBtn');
+    await helper.click('#closeNavigationBtn'); // closed the directions
+    await helper.evaluate(() => navigateTo('live-alerts'));
+    await helper.locator('#liveAlertsList .stat-card', { hasText: 'Wes' }).click();
+    await helper.click('#incidentWithdrawBtn');
+    await sender.locator('#toast', { hasText: 'Xena can no longer come. 1 helper is still coming.' }).waitFor();
+    await helper.click('#incidentDeclined .btn-secondary');
+    await helper.click('#incidentResponseButtons .btn-success');
+    await sender.locator('#respondersList', { hasText: 'Xena' }).waitFor();
+});
+
+test('withdrawing by mistake is caught, and is not possible after arriving', async t => {
+    const [sender, helper] = await Promise.all([login(t, 'Zed'), login(t, 'Abe')]);
+    helper.once('dialog', dialog => dialog.dismiss());
+    await sendSOS(sender);
+    await helper.click('#acceptAlertBtn');
+    await helper.click('#withdrawBtn');
+    await sender.locator('#respondersList', { hasText: 'Abe' }).waitFor();
+    await helper.click('#markArrivedBtn');
+    await helper.locator('#toast', { hasText: 'Marked as arrived' }).waitFor();
+    const result = await helper.evaluate(() => request('withdraw-response', { alertId: respondingAlertId }));
+    assert.equal(result.success, false);
+    await helper.evaluate(() => navigateTo('live-alerts'));
+    await helper.locator('#liveAlertsList .stat-card', { hasText: 'Zed' }).click();
+    await helper.locator('#incidentMyResponse').waitFor();
+    assert.equal(await helper.locator('#incidentWithdrawBtn').isVisible(), false);
 });

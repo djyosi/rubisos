@@ -64,7 +64,7 @@ test('a helper sees the position at once, then the street address, everywhere it
 
     await helper.click('#acceptAlertBtn');
     await helper.locator('#navAddress', { hasText: ADDRESS }).waitFor();
-    await helper.click('#navigationModal .btn-secondary');
+    await helper.click('#closeNavigationBtn');
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList', { hasText: ADDRESS }).waitFor();
 });

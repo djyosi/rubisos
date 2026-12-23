@@ -246,7 +246,7 @@ test('a helper who has arrived is not shown as having declined', async () => {
     await helper.click('#incidentDeclined .btn-secondary'); // changed their mind
     await helper.click('#incidentResponseButtons .btn-success');
     await helper.locator('#navigationModal.active').waitFor();
-    await helper.click('#navigationModal .btn-secondary');
+    await helper.click('#closeNavigationBtn');
     await helper.click('#incidentMyResponse .btn-success');
     await toast(sender, 'Pete has arrived');
     await helper.evaluate(() => navigateTo('live-alerts'));

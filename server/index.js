@@ -118,7 +118,7 @@ function alertHelpers(alert, radiusKm) {
 
 // Nobody close by is coming: ask people further away
 function widenAlert(alert) {
-    if (alert.status !== 'active' || alert.responders.length > 0) return;
+    if (alert.status !== 'active' || alert.responders.length > 0 || alert.radiusKm === WIDE_KM) return;
     const helpersNotified = alertHelpers(alert, WIDE_KM);
     console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
     const sender = inMemoryUsers.get(alert.senderPhone);
@@ -174,7 +174,8 @@ function findPendingAlert(helper) {
     return Array.from(inMemoryAlerts.values())
         .filter(a => a.status === 'active' && a.expiresAt > new Date()
             && a.recipients.some(r => r.phone === helper.phone)
-            && !a.responders.some(r => r.phone === helper.phone))
+            && !a.responders.some(r => r.phone === helper.phone)
+            && !a.withdrawn.includes(helper.phone))
         .pop();
 }
 
@@ -437,6 +438,7 @@ io.on('connection', (socket) => {
                 status: 'active',
                 recipients: [],
                 responders: [],
+                withdrawn: [], // phones of people who accepted and then could not come
                 totalNotified: 0
             };
 
@@ -550,6 +552,49 @@ io.on('connection', (socket) => {
             console.error('Respond error:', error);
             reply(ack, 'response-error', { success: false, error: error.message });
         }
+    });
+
+    // Someone who was coming no longer can
+    socket.on('withdraw-response', (data, ack) => {
+        try {
+            const { alertId } = data || {};
+            const alert = inMemoryAlerts.get(alertId);
+            const responder = alert?.responders.find(r => r.phone === socket.userPhone);
+
+            if (!responder || alert.status !== 'active' || responder.status !== 'coming') {
+                reply(ack, 'response-error', { success: false, error: 'You are not on your way to this alert' });
+                return;
+            }
+
+            alert.responders = alert.responders.filter(r => r !== responder);
+            alert.withdrawn.push(responder.phone);
+
+            const remaining = alert.responders.length;
+            // Time was lost, so ask everyone in the wider area now
+            const added = remaining === 0 ? alertHelpers(alert, WIDE_KM) : 0;
+            const people = (count) => `${count} ${count === 1 ? 'helper' : 'helpers'}`;
+            let message = `${responder.name} can no longer come. `;
+            if (remaining > 0) message += `${people(remaining)} ${remaining === 1 ? 'is' : 'are'} still coming.`;
+            else if (added > 0) message += `Nobody else is coming yet: ${added} more ${added === 1 ? 'helper' : 'helpers'} alerted.`;
+            else message += 'Nobody else is coming yet. Call emergency services.';
+
+            const sender = inMemoryUsers.get(alert.senderPhone);
+            if (sender?.socketId) {
+                io.to(sender.socketId).emit('responder-withdrew', { alertId, responderPhone: responder.phone, message });
+            }
+            push.pushTo(sender, { title: '⚠️ A helper can no longer come', body: message, alertId });
+
+            reply(ack, 'response-withdrawn', { success: true, alertId });
+            console.log(`↩️ ${responder.userId} can no longer come to alert ${alertId}`);
+        } catch (error) {
+            console.error('Withdraw error:', error);
+            reply(ack, 'response-error', { success: false, error: error.message });
+        }
+    });
+
+    // Whether a helper's device really made a sound
+    socket.on('siren-status', (data) => {
+        console.log(`🔔 Siren: ${data?.playing ? 'playing' : 'BLOCKED'}, app ${data?.visible ? 'on screen' : 'in background'} (${socket.userId})`);
     });
 
     // Mark as arrived

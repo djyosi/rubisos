@@ -1,65 +1,106 @@
 // Getting the user's attention: the alarm sound and push notifications
 
-// ---------- Alarm ----------
-// Browsers, iPhones above all, only allow sound that was started by a tap. So the
-// first tap anywhere switches sound on, ready for an alert that arrives later.
-let audioContext = null;
-let alarmTimer = null;
-const ALARM_LENGTH = 60000; // ms
+// ---------- Siren ----------
+// Browsers, iPhones above all, only allow sound that was started by a tap. Playing the siren
+// once, muted, during any tap allows the same audio element to be played later without one.
+const SIREN_LENGTH = 60000; // ms
+const siren = new Audio(createSiren());
+siren.loop = true;
+let soundReady = false;
+let alarmTimer = null; // set while an alert is waiting for an answer
 
-function unlockSound() {
+// Two rising tones, as the address of a WAV file made here: it must play without a connection
+function createSiren() {
+    const rate = 22050;
+    const samples = Math.floor(rate * 1.2);
+    const view = new DataView(new ArrayBuffer(44 + samples * 2));
+    const text = (offset, value) => [...value].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + samples * 2, true);
+    text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    text(36, 'data');
+    view.setUint32(40, samples * 2, true);
+
+    let phase = 0;
+    for (let i = 0; i < samples; i++) {
+        const progress = (i / rate % 0.5) / 0.5;
+        const silent = i / rate > 1;
+        phase += (600 + 700 * progress) / rate;
+        view.setInt16(44 + i * 2, silent ? 0 : (phase % 1 < 0.5 ? 24000 : -24000), true);
+    }
+    return URL.createObjectURL(new Blob([view], { type: 'audio/wav' }));
+}
+
+function playSiren() {
+    siren.muted = false;
+    return siren.play().then(() => { soundReady = true; });
+}
+
+function silenceSiren() {
+    siren.pause();
+    siren.currentTime = 0;
+}
+
+async function unlockSound() {
+    if (soundReady && !(alarmTimer && siren.paused)) return;
     try {
-        if (!audioContext) {
-            if (navigator.audioSession) navigator.audioSession.type = 'playback'; // sound even in silent mode
-            audioContext = new (window.AudioContext || window.webkitAudioContext)();
-            audioContext.onstatechange = updateSoundHint;
+        if (navigator.audioSession) navigator.audioSession.type = 'playback'; // sound even in silent mode
+        if (alarmTimer) {
+            await playSiren(); // an alert is waiting and could not be heard until now
+        } else {
+            siren.muted = true;
+            await siren.play();
+            soundReady = true;
+            if (alarmTimer) siren.muted = false; // an alert arrived in the meantime
+            else silenceSiren();
         }
-        if (audioContext.state !== 'running') audioContext.resume().then(updateSoundHint, updateSoundHint);
     } catch (error) {
-        console.error('Sound is not available:', error);
+        console.error('Sound is still blocked:', error);
     }
     updateSoundHint();
 }
 ['touchend', 'click', 'keydown'].forEach(type => document.addEventListener(type, unlockSound, true));
 
 function updateSoundHint() {
-    const isOn = audioContext && audioContext.state === 'running';
-    document.getElementById('soundHint').style.display = currentUser && !isOn ? 'block' : 'none';
-}
-
-// Two rising tones, like a siren
-function playSiren() {
-    if (!audioContext || audioContext.state !== 'running') return;
-    const start = audioContext.currentTime;
-    const oscillator = audioContext.createOscillator();
-    const volume = audioContext.createGain();
-    oscillator.type = 'square';
-    oscillator.connect(volume);
-    volume.connect(audioContext.destination);
-    volume.gain.value = 0.6;
-    [0, 0.5].forEach(offset => {
-        oscillator.frequency.setValueAtTime(600, start + offset);
-        oscillator.frequency.linearRampToValueAtTime(1300, start + offset + 0.45);
-    });
-    oscillator.start(start);
-    oscillator.stop(start + 1);
+    document.getElementById('soundHint').style.display = currentUser && !soundReady ? 'block' : 'none';
+    document.getElementById('alarmHint').style.display = alarmTimer && siren.paused ? 'block' : 'none';
 }
 
 function startAlarm() {
     stopAlarm();
-    const endsAt = Date.now() + ALARM_LENGTH;
-    const ring = () => {
+    const endsAt = Date.now() + SIREN_LENGTH;
+    alarmTimer = setInterval(() => {
         if (Date.now() > endsAt) return stopAlarm();
-        playSiren();
         if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
-    };
-    alarmTimer = setInterval(ring, 1500);
-    ring();
+    }, 1500);
+    playSiren().catch(error => console.error('The siren is blocked until a tap:', error)).then(updateSoundHint);
+    setTimeout(reportSiren, 1000);
 }
 
 function stopAlarm() {
     clearInterval(alarmTimer);
     alarmTimer = null;
+    silenceSiren();
+    updateSoundHint();
+}
+
+// Lets the server log show whether people really hear their alerts
+function reportSiren() {
+    if (!alarmTimer || !socket) return;
+    socket.emit('siren-status', { playing: !siren.paused && !siren.muted && siren.currentTime > 0, visible: !document.hidden });
+}
+
+function testSiren() {
+    if (alarmTimer) return;
+    playSiren().catch(() => showToast('Sound is blocked on this device', 'error'));
+    setTimeout(() => { if (!alarmTimer) silenceSiren(); }, 3000);
 }
 
 // ---------- Push notifications ----------

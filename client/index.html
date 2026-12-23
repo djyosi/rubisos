@@ -923,6 +923,9 @@
                 <button class="btn btn-success" onclick="markArrivedAtIncident()" style="margin-top: 15px;">
                     📍 I've Arrived
                 </button>
+                <button class="btn btn-secondary" id="incidentWithdrawBtn" onclick="withdrawFromIncident()" style="color: #ff4444;">
+                    ❌ I Can't Come Anymore
+                </button>
             </div>
 
             <div id="incidentDeclined" style="display: none;">
@@ -1039,6 +1042,7 @@
             </label>
         </div>
 
+        <button class="btn btn-secondary" id="testSirenBtn" onclick="testSiren()">🔊 Test the Siren</button>
         <button class="btn btn-primary" onclick="saveSettings()">💾 Save Settings</button>
         <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
     </div>
@@ -1049,6 +1053,7 @@
             <div class="alert-header">
                 <div class="alert-icon">🚨</div>
                 <h2 class="alert-title">SOS ALERT!</h2>
+                <p id="alarmHint" style="display: none; margin-top: 10px; font-weight: 600;">🔇 Tap anywhere to hear the siren</p>
             </div>
 
             <div class="alert-details">
@@ -1112,7 +1117,8 @@
             </div>
 
             <button class="btn btn-success" id="markArrivedBtn" style="margin-top: 20px;">✅ I've Arrived</button>
-            <button class="btn btn-secondary" onclick="closeModal('navigationModal')">Close</button>
+            <button class="btn btn-secondary" id="withdrawBtn" style="color: #ff4444;" onclick="withdraw(respondingAlertId)">❌ I Can't Come Anymore</button>
+            <button class="btn btn-secondary" id="closeNavigationBtn" onclick="closeModal('navigationModal')">Close</button>
         </div>
     </div>
 
@@ -1280,6 +1286,17 @@
                     data: data,
                     timestamp: new Date()
                 });
+                updateBadge('notificationBadge');
+            });
+
+            // Someone who was coming no longer can
+            socket.on('responder-withdrew', ({ alertId, responderPhone, message }) => {
+                if (alertId === currentAlertId) {
+                    const items = [...document.getElementById('respondersList').children];
+                    items.find(item => item.dataset.phone === responderPhone)?.remove();
+                }
+                showToast(message, 'error', 10000);
+                addNotification({ type: 'response', title: '⚠️ Helper Can No Longer Come', message, timestamp: new Date() });
                 updateBadge('notificationBadge');
             });
 
@@ -1632,6 +1649,7 @@
                 showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
                 return null;
             }
+            saveResponse(alertId, 'attending');
             showToast('You are responding to the alert', 'success');
             return result;
         }
@@ -1666,7 +1684,25 @@
                 showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
                 return false;
             }
+            saveResponse(alertId, 'arrived');
             showToast('Marked as arrived!', 'success');
+            return true;
+        }
+
+        // Tells the person who needs help that we can no longer come. Resolves with true once they will be told.
+        async function withdraw(alertId) {
+            if (!alertId || !confirm("Tell them you can't come anymore?")) return false;
+            const result = await request('withdraw-response', { alertId });
+            if (!result || !result.success) {
+                showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
+                return false;
+            }
+            saveResponse(alertId, 'decline');
+            if (respondingAlertId === alertId) {
+                respondingAlertId = null;
+                closeModal('navigationModal');
+            }
+            showToast('They have been told you cannot come', 'success');
             return true;
         }
 
