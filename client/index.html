@@ -10,6 +10,7 @@
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/icons/icon-180.png">
     <meta name="apple-mobile-web-app-title" content="rubiSOS">
+    <script src="alert-types.js"></script>
     <script src="live-alerts.js"></script>
     <script src="attention.js"></script>
     <style>
@@ -170,7 +171,7 @@
             margin: 20px 0;
         }
         .alert-type-btn {
-            padding: 20px;
+            padding: 10px;
             border: 2px solid #333;
             border-radius: 12px;
             background: #222;
@@ -179,14 +180,14 @@
             text-align: center;
             transition: all 0.3s;
         }
-        .alert-type-btn:hover,
         .alert-type-btn.selected {
             border-color: #ff4444;
             background: #ff444422;
         }
+        .alert-type-btn:last-child:nth-child(odd) { grid-column: span 2; }
         .alert-type-btn .icon {
-            font-size: 32px;
-            margin-bottom: 8px;
+            font-size: 26px;
+            margin-bottom: 2px;
         }
         
         /* Incoming Alert Modal */
@@ -215,6 +216,18 @@
             border: 2px solid #ff4444;
             animation: slideIn 0.3s;
         }
+        /* Always in view, however long the alert is */
+        .alert-answers {
+            position: sticky;
+            bottom: -30px;
+            margin-bottom: -30px;
+            padding: 10px 0 20px;
+            background: #1a1a2e;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        .alert-answers .btn { padding: 18px 5px; font-size: 16px; margin-bottom: 0; }
         @keyframes slideIn {
             from { transform: translateY(50px); opacity: 0; }
             to { transform: translateY(0); opacity: 1; }
@@ -741,31 +754,14 @@
             <p class="tagline">Select emergency type</p>
         </div>
 
-        <div class="alert-types">
-            <div class="alert-type-btn" data-type="medical">
-                <div class="icon">🏥</div>
-                <div>Medical</div>
-            </div>
-            <div class="alert-type-btn" data-type="fire">
-                <div class="icon">🔥</div>
-                <div>Fire</div>
-            </div>
-            <div class="alert-type-btn" data-type="security">
-                <div class="icon">🛡️</div>
-                <div>Security</div>
-            </div>
-            <div class="alert-type-btn" data-type="accident">
-                <div class="icon">🚗</div>
-                <div>Accident</div>
-            </div>
-        </div>
+        <div class="alert-types" id="alertTypes"></div>
 
         <div class="form-group">
             <label>Additional Details (optional)</label>
-            <textarea id="alertDescription" rows="4" placeholder="Describe the situation..."></textarea>
+            <textarea id="alertDescription" rows="2" placeholder="Describe the situation..."></textarea>
         </div>
 
-        <button class="btn btn-primary" id="sendAlertConfirm">🚨 SEND ALERT</button>
+        <button class="btn btn-primary" id="sendAlertConfirm" style="position: sticky; bottom: 15px; z-index: 1;">🚨 SEND ALERT</button>
         <button class="btn btn-secondary" onclick="showScreen('screen-home')">Cancel</button>
     </div>
 
@@ -1015,20 +1011,7 @@
 
         <div class="form-group">
             <label>Alert Types I Can Receive</label>
-            <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px;">
-                <label style="display: flex; align-items: center; gap: 5px; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
-                    <input type="checkbox" class="alert-type-checkbox" value="medical" checked> 🏥 Medical
-                </label>
-                <label style="display: flex; align-items: center; gap: 5px; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
-                    <input type="checkbox" class="alert-type-checkbox" value="fire" checked> 🔥 Fire
-                </label>
-                <label style="display: flex; align-items: center; gap: 5px; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
-                    <input type="checkbox" class="alert-type-checkbox" value="security" checked> 🛡️ Security
-                </label>
-                <label style="display: flex; align-items: center; gap: 5px; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
-                    <input type="checkbox" class="alert-type-checkbox" value="accident" checked> 🚗 Accident
-                </label>
-            </div>
+            <div id="receiveTypes" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px;"></div>
         </div>
 
         <div class="form-group">
@@ -1054,9 +1037,10 @@
     <div class="alert-modal" id="incomingAlertModal">
         <div class="alert-content">
             <div class="alert-header">
-                <div class="alert-icon">🚨</div>
+                <div class="alert-icon" style="font-size: 40px;">🚨</div>
                 <h2 class="alert-title">SOS ALERT!</h2>
                 <p id="alarmHint" style="display: none; margin-top: 10px; font-weight: 600;">🔇 Tap anywhere to hear the siren</p>
+                <p id="alertWarning" style="display: none; margin-top: 10px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
             </div>
 
             <div class="alert-details">
@@ -1067,6 +1051,10 @@
                 <div class="detail-row">
                     <span class="detail-label">Type:</span>
                     <span class="detail-value" id="alertType">--</span>
+                </div>
+                <div class="detail-row" id="alertDetailsRow">
+                    <span class="detail-label">Details:</span>
+                    <span class="detail-value" id="alertDetails" style="text-align: right; padding-left: 12px; overflow-wrap: anywhere;"></span>
                 </div>
                 <div class="detail-row">
                     <span class="detail-label">Distance:</span>
@@ -1084,8 +1072,10 @@
 
             <a class="btn btn-secondary" id="alertMapLink" target="_blank" rel="noopener"
                style="display: block; text-align: center; text-decoration: none;">🗺️ See on map</a>
+            <div class="alert-answers">
             <button class="btn btn-success" id="acceptAlertBtn">✅ I'm Coming!</button>
             <button class="btn btn-secondary" id="declineAlertBtn">❌ Can't Help</button>
+            </div>
         </div>
     </div>
 
@@ -1096,6 +1086,7 @@
                 <div class="alert-icon" style="font-size: 32px;">🚗</div>
                 <h2 id="navSender">Navigation</h2>
                 <p id="navType" style="color: #ff4444; font-weight: 600; margin-top: 5px;"></p>
+                <p id="navWarning" style="display: none; margin-top: 10px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
             </div>
 
             <p style="text-align: center; margin-bottom: 20px;">
@@ -1104,6 +1095,7 @@
             </p>
 
             <p style="text-align: center; margin-bottom: 20px;" id="navAddress"></p>
+            <p style="text-align: center; margin-bottom: 20px; overflow-wrap: anywhere;" id="navDetails"></p>
             <a class="btn btn-secondary" id="navCallLink" style="display: block; text-align: center; text-decoration: none;"></a>
 
             <div class="nav-links">
@@ -1197,6 +1189,17 @@
             });
 
             // Alert type selection
+            document.getElementById('alertTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
+                <div class="alert-type-btn" data-type="${type}">
+                    <div class="icon">${icon}</div>
+                    <div>${label}</div>
+                </div>
+            `).join('');
+            document.getElementById('receiveTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
+                <label style="display: flex; align-items: center; gap: 5px; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
+                    <input type="checkbox" class="alert-type-checkbox" value="${type}" checked> ${icon} ${label}
+                </label>
+            `).join('');
             document.querySelectorAll('.alert-type-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
                     document.querySelectorAll('.alert-type-btn').forEach(b => b.classList.remove('selected'));
@@ -1629,6 +1632,10 @@
             }
 
             showActiveAlert({ alertId: result.alertId, responders: [] });
+            // Start afresh next time
+            selectedAlertType = null;
+            document.querySelector('.alert-type-btn.selected')?.classList.remove('selected');
+            document.getElementById('alertDescription').value = '';
             showScreen('screen-home');
 
             const count = result.helpersNotified;
@@ -1727,7 +1734,7 @@
             addNotification({
                 type: 'alert',
                 title: '🆘 SOS Alert!',
-                message: `${data.senderName} needs help with ${data.emergencyType}`,
+                message: `${data.senderName} needs help: ${typeInfo(data.emergencyType).label}`,
                 data: data,
                 timestamp: new Date()
             });
@@ -1735,10 +1742,22 @@
             updateBadge('notificationBadge');
         }
 
+        const typeInfo = (type) => ALERT_TYPES[type] || ALERT_TYPES.other;
+
+        function showWarning(id, warning) {
+            const box = document.getElementById(id);
+            box.textContent = warning ? `⚠️ ${warning}` : '';
+            box.style.display = warning ? 'block' : 'none';
+        }
+
         // Show incoming alert modal
         function showIncomingAlert(data) {
             document.getElementById('alertSender').textContent = data.senderName;
-            document.getElementById('alertType').textContent = data.emergencyType.toUpperCase();
+            const { icon, label, warning } = typeInfo(data.emergencyType);
+            document.getElementById('alertType').textContent = `${icon} ${label}`;
+            showWarning('alertWarning', warning);
+            document.getElementById('alertDetails').textContent = data.description;
+            document.getElementById('alertDetailsRow').style.display = data.description ? '' : 'none';
             document.getElementById('alertDistance').textContent = data.distance;
             document.getElementById('alertETA').textContent = data.eta;
             document.getElementById('alertLocation').textContent = data.address;
@@ -1769,7 +1788,11 @@
             const hasArrived = data.status === 'arrived';
             card.textContent = `${hasArrived ? '📍 You are with' : '🚗 You are on your way to'} ${data.senderName}. Tap for details`;
             document.getElementById('navSender').textContent = `Helping ${data.senderName}`;
-            document.getElementById('navType').textContent = data.emergencyType.toUpperCase();
+            const { icon, label, warning } = typeInfo(data.emergencyType);
+            document.getElementById('navType').textContent = `${icon} ${label}`;
+            showWarning('navWarning', warning);
+            document.getElementById('navDetails').textContent = data.description || '';
+            document.getElementById('navDetails').style.display = data.description ? '' : 'none';
             document.getElementById('navAddress').textContent = data.destination.address;
             document.getElementById('navDistance').textContent = data.distance;
             document.getElementById('navETA').textContent = data.eta.formatted;
@@ -2003,7 +2026,7 @@
                     container.innerHTML = data.alerts.map(alert => `
                         <div class="stat-card" style="margin-bottom: 10px; text-align: left;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                                <span style="font-weight: 600;">${escapeHtml(alert.type.toUpperCase())}</span>
+                                <span style="font-weight: 600;">${typeInfo(alert.type).label}</span>
                                 <span style="color: ${alert.status === 'active' ? '#44ff44' : '#888'};">${escapeHtml(alert.status)}</span>
                             </div>
                             <p style="color: #888; font-size: 12px;">${new Date(alert.createdAt).toLocaleString()}</p>

@@ -61,7 +61,7 @@ const userSchema = new mongoose.Schema({
     // Settings
     alertRadius: { type: Number, default: 10 }, // km
     canReceiveAlerts: { type: Boolean, default: true },
-    alertTypes: [{ type: String }], // ['medical', 'fire', 'security', 'other']
+    alertTypes: [{ type: String }], // see client/alert-types.js
     
     // Verification
     isVerified: { type: Boolean, default: false },

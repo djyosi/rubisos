@@ -83,7 +83,7 @@ function renderLiveAlerts() {
         const timeAgo = getTimeAgo(new Date(alert.createdAt));
         const isActive = alert.status === 'active';
         const statusColor = isActive ? '#ff4444' : '#44ff44';
-        const typeIcon = { medical: '🏥', fire: '🔥', security: '🛡️', accident: '🚗', other: '🚨' }[alert.type] || '🚨';
+        const { icon: typeIcon, label: typeLabel } = typeInfo(alert.type);
         
         const hasResponded = myResponses.has(alert.alertId);
         const myResponse = hasResponded ? myResponses.get(alert.alertId) : null;
@@ -92,7 +92,7 @@ function renderLiveAlerts() {
             <div class="stat-card" style="margin-bottom: 15px; text-align: left; border-left: 4px solid ${statusColor}; cursor: pointer;"
                  onclick="viewIncidentDetail('${alert.alertId}')">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                    <span style="font-weight: 600; font-size: 18px;">${typeIcon} ${escapeHtml(alert.type.toUpperCase())}</span>
+                    <span style="font-weight: 600; font-size: 18px;">${typeIcon} ${typeLabel}</span>
                     <span style="color: ${statusColor}; font-weight: 600; font-size: 12px;">
                         ${isActive ? '🔴 ACTIVE' : '✅ RESOLVED'}
                     </span>
@@ -144,17 +144,17 @@ function viewIncidentDetail(alertId) {
     
     currentIncidentId = alertId;
     
-    document.getElementById('incidentDetailType').textContent = `${alert.type.toUpperCase()} EMERGENCY`;
+    document.getElementById('incidentDetailType').textContent = typeInfo(alert.type).label;
     
     const timeAgo = getTimeAgo(new Date(alert.createdAt));
-    const typeIcon = { medical: '🏥', fire: '🔥', security: '🛡️', accident: '🚗', other: '🚨' }[alert.type] || '🚨';
+    const { icon: typeIcon, label: typeLabel } = typeInfo(alert.type);
     
     document.getElementById('incidentDetailContent').innerHTML = `
         <div class="stat-card" style="background: #ff444422; border: 2px solid #ff4444; margin-bottom: 20px;">
             <div style="display: flex; align-items: center; gap: 15px; margin-bottom: 15px;">
                 <span style="font-size: 48px;">${typeIcon}</span>
                 <div>
-                    <div style="font-size: 24px; font-weight: 700; color: #ff4444;">${escapeHtml(alert.type.toUpperCase())}</div>
+                    <div style="font-size: 24px; font-weight: 700; color: #ff4444;">${typeLabel}</div>
                     <div style="color: #ff6666;">${alert.status === 'active' ? '🔴 ACTIVE EMERGENCY' : '✅ RESOLVED'}</div>
                 </div>
             </div>
@@ -287,7 +287,7 @@ async function respondToIncident(response) {
         addNotification({
             type: 'response',
             title: '✅ You Are Attending',
-            message: `You are responding to ${alert.senderName}'s ${alert.type} emergency`,
+            message: `You are responding to ${alert.senderName}: ${typeInfo(alert.type).label}`,
             data: { alertId },
             timestamp: new Date()
         });

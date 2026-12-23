@@ -26,7 +26,7 @@ const alertSchema = new mongoose.Schema({
     type: { 
         type: String, 
         required: true,
-        enum: ['medical', 'fire', 'security', 'accident', 'other']
+        enum: Object.keys(require('../../client/alert-types'))
     },
     priority: {
         type: String,

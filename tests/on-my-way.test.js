@@ -46,7 +46,7 @@ async function onTheWay(t, senderName) {
 async function checkDetails(helper, sender, name) {
     await helper.click('#tripCard');
     const modal = helper.locator('#navigationModal.active');
-    await modal.filter({ hasText: name }).filter({ hasText: 'MEDICAL' }).waitFor();
+    await modal.filter({ hasText: name }).filter({ hasText: 'Medical' }).waitFor();
     assert.equal(await helper.getAttribute('#navCallLink', 'href'), `tel:${sender.phone}`);
     assert.equal(await helper.textContent('#navAddress'), '51.50000, -0.10000');
     assert.match(await helper.getAttribute('#googleLink', 'href'), /51\.5/);

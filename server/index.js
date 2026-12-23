@@ -10,6 +10,7 @@ const { v4: uuidv4 } = require('uuid');
 const connectDB = require('./services/database');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
+const ALERT_TYPES = require('../client/alert-types');
 const push = require('./services/push');
 const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone } = require('./services/auth');
@@ -51,7 +52,6 @@ connectDB().catch(err => {
 
 // ============ API ENDPOINTS ============
 
-const ALERT_TYPES = ['medical', 'fire', 'security', 'accident', 'other'];
 
 const cleanText = (value, maxLength) => (typeof value === 'string' ? value.trim().slice(0, maxLength) : '');
 
@@ -80,6 +80,12 @@ const WIDE_KM = 3;
 const ALMOST_THERE_KM = 0.3;
 const WIDEN_AFTER_MS = (Number(process.env.WIDEN_AFTER_SECONDS) || 60) * 1000;
 
+// The text of a push message to helpers
+function describeNeed(alert, distance) {
+    const { label, warning } = ALERT_TYPES[alert.type];
+    return [`${alert.senderName} needs help: ${label}.`, warning, distance, alert.streetAddress].filter(Boolean).join(' ');
+}
+
 // Alerts everyone within this distance who was not alerted before. Returns how many that was.
 function alertHelpers(alert, radiusKm) {
     alert.radiusKm = radiusKm;
@@ -98,11 +104,7 @@ function alertHelpers(alert, radiusKm) {
         // Also when the app seems open: a phone that was just locked still looks connected
         push.pushTo(user, {
             title: '🆘 SOS alert',
-            body: [
-                `${alert.senderName} needs help (${alert.type}).`,
-                km === null ? 'Tap for the location.' : `${distance} away.`,
-                alert.streetAddress
-            ].filter(Boolean).join(' '),
+            body: describeNeed(alert, km === null ? 'Tap for the location.' : `${distance} away.`),
             alertId: alert.alertId
         });
         alert.recipients.push({
@@ -188,6 +190,7 @@ function describeRequest(alert, helper) {
         distance: trip.distance,
         eta: trip.eta.formatted,
         emergencyType: alert.type,
+        description: alert.description,
         timestamp: alert.createdAt,
         priority: alert.priority
     };
@@ -201,6 +204,7 @@ function describeJourney(alert, helper) {
         senderName: alert.senderName,
         senderPhone: alert.senderPhone,
         emergencyType: alert.type,
+        description: alert.description,
         status: alert.responders.find(r => r.phone === helper.phone).status,
         destination: alert.location,
         eta,
@@ -472,7 +476,7 @@ io.on('connection', (socket) => {
                 return;
             }
 
-            const type = ALERT_TYPES.includes(data.type) ? data.type : 'other';
+            const type = Object.hasOwn(ALERT_TYPES, data.type) ? data.type : 'other';
             // The street address follows once it is found: an SOS never waits for it
             const address = `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`;
             const alertId = uuidv4();
@@ -527,7 +531,7 @@ io.on('connection', (socket) => {
                 notifyHelpers(alert, 'alert-address', { alertId, address: found });
                 if (alert.status !== 'active') return;
                 new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
-                    title: '🆘 SOS alert', body: `${alert.senderName} needs help (${type}). ${found}`, alertId
+                    title: '🆘 SOS alert', body: describeNeed(alert), alertId
                 }));
             });
         } catch (error) {
