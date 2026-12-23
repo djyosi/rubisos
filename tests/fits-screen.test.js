@@ -30,3 +30,34 @@ test('the alert and directions windows can be used on a small phone', async t =>
     assert.ok(await top('#incomingAlertModal') >= 0);
     await page.click('#declineAlertBtn');
 });
+
+test('everything in the menu can be tapped on small and normal phones', async t => {
+    const server = await startServer();
+    const browser = await chromium.launch();
+    t.after(async () => { await browser.close(); server.stop(); });
+    await server.signUp('+447700400002', 'Menu');
+    const page = await browser.newPage({ viewport: { width: 390, height: 664 } });
+    page.setDefaultTimeout(2500);
+    await loginThroughUI(page, server, '+447700400002');
+    await page.locator('#screen-home.active').waitFor();
+    for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 664 }]) {
+        await page.setViewportSize(viewport);
+        for (const [item, screen] of [['Settings', 'settings'], ['Nearby', 'nearby'], ['Home', 'home']]) {
+            await page.waitForTimeout(400);
+            await page.click('#menuBtn');
+            await page.waitForTimeout(400);
+            await page.locator('.menu-items .menu-item', { hasText: item }).click();
+            await page.locator(`#screen-${screen}.active`).waitFor();
+        }
+    }
+    const list = await page.evaluate(() => [document.querySelector('.menu-items')].map(m => [m.scrollHeight, m.clientHeight])[0]);
+    assert.ok(list[0] <= list[1], `the menu needs scrolling: ${list}`);
+    await page.click('#homeTestSirenBtn');
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => !siren.paused && !siren.muted), true);
+    await page.waitForTimeout(400);
+    await page.click('#menuBtn');
+    await page.waitForTimeout(400);
+    await page.locator('.menu-footer .menu-item').click();
+    await page.locator('#screen-login.active').waitFor();
+});

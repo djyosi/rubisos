@@ -635,7 +635,7 @@ io.on('connection', (socket) => {
 
     // Whether a helper's device really made a sound
     socket.on('siren-status', (data) => {
-        console.log(`🔔 Siren: ${data?.playing ? 'playing' : 'BLOCKED'}, app ${data?.visible ? 'on screen' : 'in background'} (${socket.userId})`);
+        console.log(`🔔 Siren${data?.test ? ' test' : ''}: ${data?.playing ? 'playing' : 'BLOCKED'}, app ${data?.visible ? 'on screen' : 'in background'} (${socket.userId})`);
     });
 
     // Mark as arrived

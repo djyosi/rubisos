@@ -92,16 +92,23 @@ function stopAlarm() {
     updateSoundHint();
 }
 
+const isSirenPlaying = () => !siren.paused && !siren.muted && siren.currentTime > 0;
+
 // Lets the server log show whether people really hear their alerts
 function reportSiren() {
-    if (!alarmTimer || !socket) return;
-    socket.emit('siren-status', { playing: !siren.paused && !siren.muted && siren.currentTime > 0, visible: !document.hidden });
+    if (!socket || !(alarmTimer || isTestingSiren)) return;
+    socket.emit('siren-status', { playing: isSirenPlaying(), visible: !document.hidden, test: isTestingSiren });
 }
 
 function testSiren() {
-    if (alarmTimer) return;
+    if (alarmTimer || isTestingSiren) return;
     isTestingSiren = true;
-    playSiren().catch(() => showToast('Sound is blocked on this device', 'error'));
+    playSiren().catch(error => console.error('The siren test is blocked:', error));
+    setTimeout(() => {
+        reportSiren();
+        if (isSirenPlaying()) showToast('The siren is playing. Hear nothing? Turn the volume up.', 'success', 5000);
+        else showToast('This device is blocking the siren', 'error', 5000);
+    }, 1000);
     setTimeout(() => {
         isTestingSiren = false;
         if (!alarmTimer) silenceSiren();

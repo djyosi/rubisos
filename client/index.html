@@ -441,10 +441,13 @@
             left: -300px;
             width: 280px;
             height: 100vh;
+            height: 100dvh; /* without the part behind the phone's own bars */
+            display: flex;
+            flex-direction: column;
             background: linear-gradient(180deg, #1a1a2e 0%, #16213e 100%);
             z-index: 1002;
             transition: left 0.3s ease;
-            padding-top: 80px;
+            padding-top: 10px;
             box-shadow: 5px 0 30px rgba(0,0,0,0.5);
         }
         .side-menu.active {
@@ -484,12 +487,14 @@
         }
 
         .menu-items {
-            padding: 20px 0;
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px 0;
         }
         .menu-item {
             display: flex;
             align-items: center;
-            padding: 15px 25px;
+            padding: 12px 25px;
             color: #fff;
             text-decoration: none;
             transition: all 0.3s;
@@ -519,11 +524,7 @@
         }
 
         .menu-footer {
-            position: absolute;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            padding: 20px;
+            padding: 5px 0 15px;
             border-top: 1px solid #333;
         }
         .menu-footer .menu-item {
@@ -737,6 +738,7 @@
             <p style="color: #888; margin-bottom: 20px;">Tap button in case of emergency</p>
             <button class="sos-button" id="sosBtn">SOS</button>
         </div>
+        <button class="btn btn-secondary" id="homeTestSirenBtn" onclick="testSiren()">🔊 Test the Siren</button>
 
         <div id="activeAlertSection" style="display: none;">
             <h3 style="margin: 20px 0 10px;">Your Active Alert</h3>
