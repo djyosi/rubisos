@@ -1296,6 +1296,13 @@
                 updateBadge('notificationBadge');
             });
 
+            // A helper is getting closer
+            socket.on('responder-progress', (data) => {
+                if (data.alertId !== currentAlertId) return;
+                showResponder(data);
+                if (data.isAlmostThere) showToast(`${data.responderName} is almost there!`, 'success', 6000);
+            });
+
             // Someone who was coming no longer can
             socket.on('responder-withdrew', ({ alertId, responderPhone, message }) => {
                 if (alertId === currentAlertId) {
@@ -1344,13 +1351,6 @@
                     showToast('The alert you were responding to was cancelled', 'error');
                 }
             });
-
-            // Location updates
-            setInterval(() => {
-                if (currentLocation && socket) {
-                    socket.emit('update-location', { location: currentLocation });
-                }
-            }, 30000); // Every 30 seconds
         }
 
         // The phone may have dropped the connection while locked: reconnect at once, not after a timeout
@@ -1360,6 +1360,7 @@
                 hiddenAt = Date.now();
             } else if (socket && currentUser && Date.now() - hiddenAt > 5000) {
                 socket.disconnect().connect();
+                getCurrentLocation(); // we may have moved since
             }
         });
 
@@ -1757,6 +1758,7 @@
         function setJourney(data) {
             journey = data;
             respondingAlertId = data ? data.alertId : null;
+            shareLocationWhileComing();
             const card = document.getElementById('tripCard');
             card.style.display = data ? 'block' : 'none';
             if (!data) {
@@ -1800,8 +1802,53 @@
                 <span class="responder-name">${escapeHtml(data.responderName)}<br>
                     <a href="tel:${escapeHtml(data.responderPhone)}" style="color: #44ff44; font-size: 14px;">📞 ${escapeHtml(data.responderPhone)}</a>
                 </span>
-                <span class="responder-eta">${data.status === 'arrived' ? '📍 Arrived' : escapeHtml(data.eta)}</span>
+                <span style="text-align: right;">
+                    <span class="responder-eta">${data.status === 'arrived' ? '📍 Arrived' : escapeHtml(data.eta)}</span>
+                    ${data.status === 'arrived' ? '' : `
+                        <span style="display: block; font-size: 14px; margin-top: 8px;">${escapeHtml(data.distance)}</span>
+                        <span class="responder-age" style="font-size: 12px; color: #888;"></span>
+                    `}
+                </span>
             `;
+            item.dataset.updatedAt = Date.now() - data.secondsAgo * 1000;
+            refreshResponderAges();
+        }
+
+        // An iPhone stops sharing its location while another app is open, so say how old each ETA is
+        function refreshResponderAges() {
+            document.querySelectorAll('#respondersList .responder-age').forEach(label => {
+                const updatedAt = new Date(Number(label.closest('.responder-item').dataset.updatedAt));
+                label.textContent = `Updated ${getTimeAgo(updatedAt)}`;
+            });
+        }
+        setInterval(refreshResponderAges, 15000);
+
+        // While we are on our way, the person who needs help can follow how close we are
+        let locationWatch = null;
+        let locationTimer = null;
+        let locationInterval = 10000; // ms between updates
+
+        function shareLocationWhileComing() {
+            const isComing = journey && journey.status === 'coming';
+            if (isComing && locationWatch === null && navigator.geolocation) {
+                locationWatch = navigator.geolocation.watchPosition(({ coords }) => {
+                    currentLocation = { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
+                    if (locationTimer === null) locationTimer = setTimeout(sendProgress, locationInterval);
+                }, error => console.error('Could not follow the location:', error), { enableHighAccuracy: true });
+            } else if (!isComing && locationWatch !== null) {
+                navigator.geolocation.clearWatch(locationWatch);
+                clearTimeout(locationTimer);
+                locationWatch = null;
+                locationTimer = null;
+            }
+        }
+
+        async function sendProgress() {
+            locationTimer = null;
+            const result = await request('update-location', { location: currentLocation });
+            // We may have arrived or withdrawn while waiting for the answer
+            const isSame = journey && journey.status === 'coming' && result?.journey?.alertId === journey.alertId;
+            if (isSame && result.journey.status === 'coming') setJourney(result.journey);
         }
 
         // Helper functions

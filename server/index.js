@@ -77,6 +77,7 @@ function describeUser(user) {
 // An SOS goes to people within NEAR_KM first, and up to WIDE_KM if nobody says they are coming
 const NEAR_KM = 1;
 const WIDE_KM = 3;
+const ALMOST_THERE_KM = 0.3;
 const WIDEN_AFTER_MS = (Number(process.env.WIDEN_AFTER_SECONDS) || 60) * 1000;
 
 // Alerts everyone within this distance who was not alerted before. Returns how many that was.
@@ -149,8 +150,31 @@ function describeResponder(responder) {
         responderName: responder.name,
         responderPhone: responder.phone,
         eta: responder.eta == null ? 'Unknown' : GeoService.formatDuration(responder.eta),
+        distance: responder.distance == null ? 'Unknown' : `${responder.distance.toFixed(1)} km`,
+        secondsAgo: Math.round((Date.now() - responder.updatedAt) / 1000),
         status: responder.status
     };
+}
+
+// Tells the people this helper is on their way to how close they are now
+function shareProgress(helper) {
+    inMemoryAlerts.forEach(alert => {
+        const responder = alert.status === 'active' && alert.responders.find(r => r.phone === helper.phone);
+        if (!responder || responder.status !== 'coming') return;
+
+        const { km, eta } = GeoService.describeTrip(helper.currentLocation, alert.location);
+        Object.assign(responder, { distance: km, eta: eta.minutes, location: helper.currentLocation, updatedAt: Date.now() });
+
+        const isAlmostThere = km <= ALMOST_THERE_KM && !responder.wasNear;
+        if (isAlmostThere) responder.wasNear = true;
+        const sender = inMemoryUsers.get(alert.senderPhone);
+        if (sender?.socketId) {
+            io.to(sender.socketId).emit('responder-progress', { alertId: alert.alertId, isAlmostThere, ...describeResponder(responder) });
+        }
+        if (isAlmostThere) {
+            push.pushTo(sender, { title: '🚗 Help is almost there', body: `${responder.name} is almost there.`, alertId: alert.alertId });
+        }
+    });
 }
 
 // What a helper sees when asked to help
@@ -418,12 +442,18 @@ io.on('connection', (socket) => {
     });
 
     // Update location
-    socket.on('update-location', (data) => {
-        const user = inMemoryUsers.get(socket.userPhone);
-        const location = cleanLocation(data?.location);
-        if (user && location) {
+    socket.on('update-location', (data, ack) => {
+        try {
+            const user = inMemoryUsers.get(socket.userPhone);
+            const location = cleanLocation(data?.location);
+            if (!user || !location) return;
+
             user.currentLocation = { ...location, timestamp: new Date() };
             user.lastActive = new Date();
+            shareProgress(user);
+            if (typeof ack === 'function') ack({ success: true, journey: findJourney(user) });
+        } catch (error) {
+            console.error('Update location error:', error);
         }
     });
 
@@ -535,6 +565,8 @@ io.on('connection', (socket) => {
                     distance: km,
                     eta: eta.minutes,
                     location: responder.currentLocation,
+                    updatedAt: Date.now(),
+                    wasNear: km !== null && km <= ALMOST_THERE_KM, // so close already: no need to announce it
                     status: 'coming'
                 });
                 responder.alertsResponded = (responder.alertsResponded || 0) + 1;
@@ -543,13 +575,7 @@ io.on('connection', (socket) => {
             // Notify sender
             const sender = inMemoryUsers.get(alert.senderPhone);
             if (!alreadyResponding && sender && sender.socketId) {
-                io.to(sender.socketId).emit('help-coming', {
-                    alertId,
-                    responderName: responder.name,
-                    responderPhone: responder.phone,
-                    eta: eta.formatted,
-                    distance
-                });
+                io.to(sender.socketId).emit('help-coming', { alertId, ...describeResponder(alert.responders.at(-1)) });
             }
 
             if (!alreadyResponding) {

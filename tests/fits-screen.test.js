@@ -13,6 +13,7 @@ test('the alert and directions windows can be used on a small phone', async t =>
     page.setDefaultTimeout(4000);
     await loginThroughUI(page, server, '+447700400001');
     await page.locator('#screen-home.active').waitFor();
+    await page.waitForTimeout(500); // the server's own answers would clear the made-up alert below
     const address = 'Near 7 Station Approach, Marylebone Road, Marylebone, City of Westminster, NW1 5LA, United Kingdom';
     await page.evaluate(address => {
         showNavigation({ alertId: 'x', senderName: 'Sam', senderPhone: '+447700900113', emergencyType: 'medical', status: 'coming',
