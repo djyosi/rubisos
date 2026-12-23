@@ -236,9 +236,9 @@ test('a new user can verify their phone and create an account', async () => {
     await page.fill('#regName', 'Newcomer');
     await page.fill('#regDOB', '1990-01-01');
     await page.fill('#regPostcode', '12345');
-    await page.check('#manualAddressToggle');
     await page.fill('#regStreet', 'Herzl 1');
     await page.fill('#regCity', 'Tel Aviv');
+    await page.fill('#regCountry', 'Israel');
     await page.click('#registerForm button[type=submit]');
     await page.locator('#screen-home.active').waitFor();
     await page.locator('#userNameDisplay', { hasText: 'Newcomer' }).waitFor();
