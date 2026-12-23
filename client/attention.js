@@ -10,14 +10,33 @@ let soundReady = false;
 let isTestingSiren = false;
 let alarmTimer = null; // set while an alert is waiting for an answer
 
-// Two rising tones, as the address of a WAV file made here: it must play without a connection
+// An urgent bell: three rising notes, twice, that ring on into each other when repeated
+function createBell(rate) {
+    const samples = new Float32Array(rate * 2);
+    const notes = [[0, 1047], [0.16, 1319], [0.32, 1568], [0.8, 1047], [0.96, 1319], [1.12, 1568]]; // seconds, Hz
+    const overtones = [[1, 1, 4], [2, 0.5, 6], [2.76, 0.35, 9], [5.4, 0.15, 14]]; // times the note, loudness, fading
+    notes.forEach(([start, note]) => {
+        for (let i = 0; i < rate * 0.9; i++) {
+            const time = i / rate;
+            const sound = overtones.reduce((sum, [times, loudness, fading]) => (
+                sum + loudness * Math.sin(2 * Math.PI * note * times * time) * Math.exp(-fading * time)
+            ), 0);
+            const fadeIn = Math.min(1, time / 0.003); // without this it clicks
+            samples[(Math.round(start * rate) + i) % samples.length] += sound * fadeIn;
+        }
+    });
+    const peak = samples.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+    return samples.map(value => Math.tanh(3 * value / peak) * 0.95); // louder, without distorting harshly
+}
+
+// The address of a WAV file made here: it must play without a connection
 function createSiren() {
-    const rate = 22050;
-    const samples = Math.floor(rate * 1.2);
-    const view = new DataView(new ArrayBuffer(44 + samples * 2));
+    const rate = 32000;
+    const samples = createBell(rate);
+    const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
     const text = (offset, value) => [...value].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
     text(0, 'RIFF');
-    view.setUint32(4, 36 + samples * 2, true);
+    view.setUint32(4, 36 + samples.length * 2, true);
     text(8, 'WAVEfmt ');
     view.setUint32(16, 16, true);
     view.setUint16(20, 1, true); // PCM
@@ -27,15 +46,8 @@ function createSiren() {
     view.setUint16(32, 2, true);
     view.setUint16(34, 16, true);
     text(36, 'data');
-    view.setUint32(40, samples * 2, true);
-
-    let phase = 0;
-    for (let i = 0; i < samples; i++) {
-        const progress = (i / rate % 0.5) / 0.5;
-        const silent = i / rate > 1;
-        phase += (600 + 700 * progress) / rate;
-        view.setInt16(44 + i * 2, silent ? 0 : (phase % 1 < 0.5 ? 24000 : -24000), true);
-    }
+    view.setUint32(40, samples.length * 2, true);
+    samples.forEach((value, i) => view.setInt16(44 + i * 2, value * 32767, true));
     return URL.createObjectURL(new Blob([view], { type: 'audio/wav' }));
 }
 
