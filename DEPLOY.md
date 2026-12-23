@@ -39,6 +39,11 @@
 4. **Environment Variables:**
    - `PORT`: 3000 (Render sets this automatically)
    - `NODE_ENV`: production
+   - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`: **required**, used to text
+     login codes. Without them nobody can log in when `NODE_ENV` is `production`.
+   - `AUTH_CODES_PER_IP`: optional, login codes one address may request per hour (default 20)
+
+   Outside production, login codes are printed in the server log instead of being texted.
 
 5. **Deploy!** You'll get a public URL like `https://rubisos.onrender.com`
 

@@ -5,6 +5,12 @@ let currentLiveFilter = 'all';
 let currentIncidentId = null;
 let myResponses = new Map();
 
+// Makes text typed by other people safe to put into HTML
+function escapeHtml(text) {
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text ?? '').replace(/[&<>"']/g, character => entities[character]);
+}
+
 // Load saved responses from localStorage on init
 function loadSavedResponses() {
     const saved = localStorage.getItem('rubisos_responses');
@@ -19,8 +25,7 @@ async function loadLiveAlerts() {
     
     try {
         // Get ALL alerts from the system
-        const response = await fetch(`${API_URL}/api/alerts/all-active`);
-        const data = await response.json();
+        const data = await api('/api/alerts/all-active');
         if (!data.success) throw new Error(data.error);
         
         activeLiveAlerts = data.alerts || [];
@@ -81,7 +86,7 @@ function renderLiveAlerts() {
             <div class="stat-card" style="margin-bottom: 15px; text-align: left; border-left: 4px solid ${statusColor}; cursor: pointer;"
                  onclick="viewIncidentDetail('${alert.alertId}')">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                    <span style="font-weight: 600; font-size: 18px;">${typeIcon} ${alert.type.toUpperCase()}</span>
+                    <span style="font-weight: 600; font-size: 18px;">${typeIcon} ${escapeHtml(alert.type.toUpperCase())}</span>
                     <span style="color: ${statusColor}; font-weight: 600; font-size: 12px;">
                         ${isActive ? '🔴 ACTIVE' : '✅ RESOLVED'}
                     </span>
@@ -89,7 +94,7 @@ function renderLiveAlerts() {
                 
                 <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
                     <span style="color: #888;">From:</span>
-                    <span>${alert.senderName}</span>
+                    <span>${escapeHtml(alert.senderName)}</span>
                 </div>
                 
                 <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
@@ -99,7 +104,7 @@ function renderLiveAlerts() {
                 
                 <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
                     <span style="color: #888;">Location:</span>
-                    <span style="text-align: right; max-width: 60%;">${alert.location?.address || 'Unknown'}</span>
+                    <span style="text-align: right; max-width: 60%;">${escapeHtml(alert.location?.address || 'Unknown')}</span>
                 </div>
                 
                 <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
@@ -143,7 +148,7 @@ function viewIncidentDetail(alertId) {
             <div style="display: flex; align-items: center; gap: 15px; margin-bottom: 15px;">
                 <span style="font-size: 48px;">${typeIcon}</span>
                 <div>
-                    <div style="font-size: 24px; font-weight: 700; color: #ff4444;">${alert.type.toUpperCase()}</div>
+                    <div style="font-size: 24px; font-weight: 700; color: #ff4444;">${escapeHtml(alert.type.toUpperCase())}</div>
                     <div style="color: #ff6666;">${alert.status === 'active' ? '🔴 ACTIVE EMERGENCY' : '✅ RESOLVED'}</div>
                 </div>
             </div>
@@ -154,12 +159,12 @@ function viewIncidentDetail(alertId) {
             
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #333;">
                 <span style="color: #888;">Sender:</span>
-                <span style="font-weight: 600;">${alert.senderName}</span>
+                <span style="font-weight: 600;">${escapeHtml(alert.senderName)}</span>
             </div>
             
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #333;">
                 <span style="color: #888;">Phone:</span>
-                <span>${alert.senderPhone}</span>
+                <span id="incidentSenderPhone">${escapeHtml(alert.senderPhone || 'Shared when you respond')}</span>
             </div>
             
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #333;">
@@ -169,7 +174,7 @@ function viewIncidentDetail(alertId) {
             
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #333;">
                 <span style="color: #888;">Location:</span>
-                <span style="text-align: right; max-width: 60%;">${alert.location?.address || 'Unknown address'}</span>
+                <span style="text-align: right; max-width: 60%;">${escapeHtml(alert.location?.address || 'Unknown address')}</span>
             </div>
             
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px;">
@@ -181,13 +186,13 @@ function viewIncidentDetail(alertId) {
         ${alert.description ? `
             <div class="stat-card" style="margin-bottom: 15px;">
                 <h3 style="margin-bottom: 10px; color: #888; font-size: 14px;">DESCRIPTION</h3>
-                <p style="color: #ccc; line-height: 1.5;">${alert.description}</p>
+                <p style="color: #ccc; line-height: 1.5;">${escapeHtml(alert.description)}</p>
             </div>
         ` : ''}
         
         <div class="stat-card">
             <h3 style="margin-bottom: 10px; color: #888; font-size: 14px;">NAVIGATION</h3>
-            <p style="color: #ccc; margin-bottom: 15px;">${alert.location?.address || 'Address not available'}</p>
+            <p style="color: #ccc; margin-bottom: 15px;">${escapeHtml(alert.location?.address || 'Address not available')}</p>
             
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
                 <a href="https://waze.com/ul?ll=${alert.location?.lat},${alert.location?.lng}&navigate=yes" 
@@ -238,7 +243,7 @@ function renderIncidentResponders(alert) {
                     background: #1a1a2e; border-radius: 8px; margin-bottom: 8px;">
             <div style="display: flex; align-items: center; gap: 10px;">
                 <span style="font-size: 20px;">👤</span>
-                <span>${r.name}</span>
+                <span>${escapeHtml(r.name)}</span>
             </div>
             <div style="text-align: right;">
                 <div style="color: #44ff44; font-size: 12px;">${r.status === 'arrived' ? '📍 Arrived' : 'En route'}</div>
@@ -258,6 +263,7 @@ async function respondToIncident(response) {
     if (response === 'attending') {
         const trip = await respondToAlert(alertId);
         if (!trip) return;
+        document.getElementById('incidentSenderPhone').textContent = trip.senderPhone;
         
         document.getElementById('incidentResponseButtons').style.display = 'none';
         document.getElementById('incidentMyResponse').style.display = 'block';

@@ -4,133 +4,7 @@ const router = express.Router();
 const User = require('../models/User');
 const GeoService = require('../services/geolocation');
 
-// Register new user
-router.post('/register', async (req, res) => {
-    try {
-        const { phone, name, dateOfBirth, homeAddress, email, bloodType, medicalNotes, emergencyContact, fcmToken } = req.body;
-
-        // Validation
-        if (!phone || !name || !dateOfBirth || !homeAddress) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'Missing required fields: phone, name, dateOfBirth, homeAddress' 
-            });
-        }
-
-        // Validate phone format (Israeli format)
-        const phoneRegex = /^\+972[0-9]{9}$/;
-        if (!phoneRegex.test(phone)) {
-            return res.status(400).json({
-                success: false,
-                error: 'Invalid phone format. Use +972XXXXXXXXX'
-            });
-        }
-
-        // Validate coordinates
-        if (!GeoService.isValidCoordinates(homeAddress.coordinates.lat, homeAddress.coordinates.lng)) {
-            return res.status(400).json({
-                success: false,
-                error: 'Invalid coordinates'
-            });
-        }
-
-        // Check if user already exists
-        const existingUser = await User.findOne({ phone });
-        if (existingUser) {
-            // Update FCM token if provided
-            if (fcmToken) {
-                existingUser.fcmToken = fcmToken;
-                await existingUser.save();
-            }
-            return res.json({
-                success: true,
-                message: 'User already exists',
-                user: {
-                    id: existingUser._id,
-                    phone: existingUser.phone,
-                    name: existingUser.name
-                }
-            });
-        }
-
-        // Create new user
-        const user = new User({
-            phone,
-            name,
-            dateOfBirth: new Date(dateOfBirth),
-            homeAddress: {
-                street: homeAddress.street,
-                city: homeAddress.city,
-                country: homeAddress.country || 'Israel',
-                zipCode: homeAddress.postcode || homeAddress.zipCode,
-                coordinates: {
-                    lat: homeAddress.coordinates.lat,
-                    lng: homeAddress.coordinates.lng
-                }
-            },
-            email,
-            bloodType,
-            medicalNotes,
-            emergencyContact,
-            fcmToken,
-            currentLocation: homeAddress.coordinates // Default to home
-        });
-
-        await user.save();
-
-        res.status(201).json({
-            success: true,
-            message: 'User registered successfully',
-            user: {
-                id: user._id,
-                phone: user.phone,
-                name: user.name,
-                age: user.getAge()
-            }
-        });
-
-    } catch (error) {
-        console.error('Registration error:', error);
-        res.status(500).json({ success: false, error: error.message });
-    }
-});
-
-// Login / Get user by phone
-router.post('/login', async (req, res) => {
-    try {
-        const { phone, fcmToken } = req.body;
-
-        const user = await User.findOne({ phone });
-        if (!user) {
-            return res.status(404).json({ success: false, error: 'User not found' });
-        }
-
-        // Update FCM token if provided
-        if (fcmToken) {
-            user.fcmToken = fcmToken;
-            await user.save();
-        }
-
-        res.json({
-            success: true,
-            user: {
-                id: user._id,
-                phone: user.phone,
-                name: user.name,
-                dateOfBirth: user.dateOfBirth,
-                homeAddress: user.homeAddress,
-                bloodType: user.bloodType,
-                medicalNotes: user.medicalNotes,
-                emergencyContact: user.emergencyContact,
-                alertRadius: user.alertRadius,
-                alertTypes: user.alertTypes,
-                age: user.getAge()
-            }
-        });
-    } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
-    }
-});
+// Registration and login live in index.js. These routes run behind its session check.
 
 // Update user location
 router.post('/location', async (req, res) => {
@@ -186,10 +60,13 @@ router.patch('/settings', async (req, res) => {
 // Update profile
 router.patch('/profile', async (req, res) => {
     try {
-        const { phone, ...updates } = req.body;
+        const { phone, name, email, bloodType, medicalNotes, emergencyContact } = req.body;
 
-        // Don't allow updating phone
-        delete updates.phone;
+        // Only these fields may be changed
+        const updates = Object.fromEntries(
+            Object.entries({ name, email, bloodType, medicalNotes, emergencyContact })
+                .filter(([, value]) => value !== undefined)
+        );
 
         const user = await User.findOneAndUpdate(
             { phone },

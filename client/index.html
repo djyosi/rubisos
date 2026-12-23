@@ -595,15 +595,19 @@
                 <small style="color: #888; display: block; margin-top: 5px;">Format: +972XXXXXXXXX</small>
             </div>
 
-            <button type="submit" class="btn btn-primary" onclick="handleLogin(event)">🔐 Login</button>
-            
-            <div style="text-align: center; margin: 20px 0; color: #888;">
-                ─── or ───
+            <button type="submit" class="btn btn-primary">📱 Text me a code</button>
+            <p style="color: #888; font-size: 14px; text-align: center;">New here? We'll create your account next.</p>
+        </form>
+
+        <form id="codeForm" style="display: none;">
+            <div class="form-group">
+                <label>Enter the 6-digit code sent to <strong id="codePhone"></strong></label>
+                <input type="text" id="loginCode" inputmode="numeric" autocomplete="one-time-code"
+                       pattern="[0-9]{6}" maxlength="6" placeholder="123456" required>
             </div>
-            
-            <button type="button" class="btn btn-secondary" onclick="showScreen('screen-register')">
-                📝 Create New Account
-            </button>
+
+            <button type="submit" class="btn btn-primary">🔐 Log in</button>
+            <button type="button" class="btn btn-secondary" onclick="showPhoneStep()">Use another number / resend</button>
         </form>
 
         <div style="text-align: center; margin-top: 30px; padding: 20px; background: #222; border-radius: 12px;">
@@ -623,7 +627,7 @@
         <form id="registerForm">
             <div class="form-group">
                 <label>Phone Number *</label>
-                <input type="tel" id="regPhone" placeholder="+972501234567" required>
+                <input type="tel" id="regPhone" readonly>
             </div>
 
             <div class="form-group">
@@ -648,7 +652,7 @@
 
             <div class="form-group" id="addressSelectGroup" style="display: none;">
                 <label>Select Address *</label>
-                <select id="regAddressSelect" required onchange="fillAddressDetails()">
+                <select id="regAddressSelect" onchange="fillAddressDetails()">
                     <option value="">Select your address...</option>
                 </select>
             </div>
@@ -683,7 +687,7 @@
             </div>
 
             <button type="submit" class="btn btn-primary">✅ Register</button>
-            <button type="button" class="btn btn-secondary" onclick="showScreen('screen-login')">
+            <button type="button" class="btn btn-secondary" onclick="logout()">
                 ← Back to Login
             </button>
         </form>
@@ -841,7 +845,7 @@
     <div class="screen" id="screen-live-alerts">
         <div class="header">
             <h1>🚨 Live Alerts</h1>
-            <p class="tagline">All active emergencies in the system</p>
+            <p class="tagline">Active emergencies near you</p>
         </div>
 
         <div class="stats-grid" style="margin-bottom: 20px;">
@@ -1164,13 +1168,14 @@
             // Login form
             const loginForm = document.getElementById('loginForm');
             if (loginForm) {
-                loginForm.addEventListener('submit', handleLogin);
+                loginForm.addEventListener('submit', handleRequestCode);
                 console.log('Login form listener attached');
             } else {
                 console.error('Login form not found');
             }
 
             // Registration form
+            document.getElementById('codeForm').addEventListener('submit', handleVerifyCode);
             document.getElementById('registerForm').addEventListener('submit', handleRegister);
 
             // SOS button
@@ -1205,7 +1210,11 @@
 
         // Connect to Socket.io
         function connectSocket() {
-            socket = io(API_URL);
+            socket = io(API_URL, { auth: { token: localStorage.getItem('rubisos_token') } });
+
+            socket.on('connect_error', (error) => {
+                if (error.message === 'unauthorized') endLocalSession('Your session has ended. Please log in again.');
+            });
 
             socket.on('connect', () => {
                 showToast('Connected to emergency network', 'success');
@@ -1306,97 +1315,97 @@
         function registerWithServer() {
             if (!currentUser) return null;
             return request('register', {
-                phone: currentUser.phone,
-                name: currentUser.name,
                 location: currentLocation
             });
         }
 
-        // Handle login
-        async function handleLogin(e) {
-            console.log('Login clicked');
-            if (e) {
-                e.preventDefault();
-                e.stopPropagation();
-            }
+        // Calls the API as the logged-in user. Resolves with the parsed reply.
+        async function api(path, { method = 'GET', body } = {}) {
+            const token = localStorage.getItem('rubisos_token');
+            const response = await fetch(`${API_URL}${path}`, {
+                method,
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token && { Authorization: `Bearer ${token}` })
+                },
+                body: body && JSON.stringify(body)
+            });
+            const data = await response.json();
+            if (response.status === 401 && token) endLocalSession('Your session has ended. Please log in again.');
+            return data;
+        }
 
-            const phoneInput = document.getElementById('loginPhone');
-            if (!phoneInput) {
-                console.error('Phone input not found');
-                showToast('Error: Phone field not found', 'error');
-                return;
-            }
+        // Login step 1: text a code to the phone
+        async function handleRequestCode(e) {
+            e.preventDefault();
+            const phone = document.getElementById('loginPhone').value.trim();
 
-            const phone = phoneInput.value.trim();
-            console.log('Phone entered:', phone);
-
-            if (!phone) {
-                showToast('Please enter your phone number', 'error');
-                return;
-            }
-
-            // Validate phone format
-            const phoneRegex = /^\+972[0-9]{9}$/;
-            if (!phoneRegex.test(phone)) {
+            if (!/^\+972[0-9]{9}$/.test(phone)) {
                 showToast('Invalid phone format. Use +972XXXXXXXXX', 'error');
                 return;
             }
 
-            showToast('Logging in...', '');
-
             try {
-                console.log('Fetching login...');
-                const response = await fetch(`${API_URL}/api/users/login`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone })
-                });
-
-                console.log('Response received:', response.status);
-                const data = await response.json();
-                console.log('Data:', data);
-
-                if (data.success) {
-                    console.log('Login success, storing user...');
-                    // Store user data and token
-                    currentUser = data.user;
-                    localStorage.setItem('rubisos_user', JSON.stringify(currentUser));
-                    
-                    // Generate a simple client token
-                    const token = 'token_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-                    localStorage.setItem('rubisos_token', token);
-
-                    showToast('Login successful!', 'success');
-                    console.log('Connecting socket...');
-                    connectSocket();
-                    console.log('Going to home screen...');
-                    showScreen('screen-home');
-                    console.log('Updating display...');
-                    updateUserDisplay();
-                    console.log('Login complete!');
-                } else {
-                    console.log('Login failed:', data.error);
-                    if (data.error === 'User not found') {
-                        showToast('Account not found. Please register.', 'error');
-                        setTimeout(() => {
-                            document.getElementById('regPhone').value = phone;
-                            showScreen('screen-register');
-                        }, 1500);
-                    } else {
-                        showToast(data.error || 'Login failed', 'error');
-                    }
+                const data = await api('/api/auth/request-code', { method: 'POST', body: { phone } });
+                if (!data.success) {
+                    showToast(data.error, 'error');
+                    return;
                 }
+                document.getElementById('codePhone').textContent = phone;
+                document.getElementById('loginCode').value = '';
+                document.getElementById('loginForm').style.display = 'none';
+                document.getElementById('codeForm').style.display = 'block';
+                document.getElementById('loginCode').focus();
             } catch (error) {
-                console.error('Login error:', error);
+                console.error('Code request failed:', error);
                 showToast('Network error. Please try again.', 'error');
             }
+        }
+
+        function showPhoneStep() {
+            document.getElementById('codeForm').style.display = 'none';
+            document.getElementById('loginForm').style.display = 'block';
+        }
+
+        // Login step 2: exchange the code for a session
+        async function handleVerifyCode(e) {
+            e.preventDefault();
+            const phone = document.getElementById('codePhone').textContent;
+            const code = document.getElementById('loginCode').value.trim();
+
+            try {
+                const data = await api('/api/auth/verify', { method: 'POST', body: { phone, code } });
+                if (!data.success) {
+                    showToast(data.error, 'error');
+                    return;
+                }
+                localStorage.setItem('rubisos_token', data.token);
+                showPhoneStep();
+
+                if (data.user) {
+                    enterApp(data.user);
+                } else {
+                    document.getElementById('regPhone').value = phone;
+                    showScreen('screen-register');
+                }
+            } catch (error) {
+                console.error('Login failed:', error);
+                showToast('Network error. Please try again.', 'error');
+            }
+        }
+
+        function enterApp(user) {
+            currentUser = user;
+            localStorage.setItem('rubisos_user', JSON.stringify(user));
+            connectSocket();
+            showScreen('screen-home');
+            updateUserDisplay();
         }
 
         // Handle registration
         async function handleRegister(e) {
             e.preventDefault();
 
-            const phone = document.getElementById('regPhone').value.trim();
             const name = document.getElementById('regName').value.trim();
             const dateOfBirth = document.getElementById('regDOB').value;
             const bloodType = document.getElementById('regBloodType').value;
@@ -1423,20 +1432,12 @@
                 postcode = document.getElementById('regPostcode').value.trim();
             }
 
-            // Validate phone format
-            const phoneRegex = /^\+972[0-9]{9}$/;
-            if (!phoneRegex.test(phone)) {
-                showToast('Invalid phone format. Use +972XXXXXXXXX', 'error');
-                return;
-            }
-
             showToast('Creating account...', '');
 
             // Get coordinates for address
             const coordinates = await getAddressCoordinates(street, city);
 
             const userData = {
-                phone,
                 name,
                 dateOfBirth,
                 homeAddress: {
@@ -1450,36 +1451,13 @@
             };
 
             try {
-                const response = await fetch(`${API_URL}/api/users/register`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(userData)
-                });
-
-                const data = await response.json();
-
-                if (data.success) {
-                    // Store user data and token
-                    currentUser = { ...userData, id: data.user.id, age: data.user.age };
-                    localStorage.setItem('rubisos_user', JSON.stringify(currentUser));
-                    
-                    // Generate a simple client token
-                    const token = 'token_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-                    localStorage.setItem('rubisos_token', token);
-
-                    showToast('Account created! Welcome!', 'success');
-                    connectSocket();
-                    showScreen('screen-home');
-                    updateUserDisplay();
-                } else {
-                    if (data.message && data.message.includes('already exists')) {
-                        showToast('Phone number already registered. Please login.', 'error');
-                        document.getElementById('loginPhone').value = phone;
-                        setTimeout(() => showScreen('screen-login'), 1500);
-                    } else {
-                        showToast(data.error || 'Registration failed', 'error');
-                    }
+                const data = await api('/api/users/register', { method: 'POST', body: userData });
+                if (!data.success) {
+                    showToast(data.error || 'Registration failed', 'error');
+                    return;
                 }
+                showToast('Account created! Welcome!', 'success');
+                enterApp(data.user);
             } catch (error) {
                 console.error('Registration error:', error);
                 showToast('Network error. Please try again.', 'error');
@@ -1731,8 +1709,8 @@
             const item = document.createElement('div');
             item.className = 'responder-item';
             item.innerHTML = `
-                <span class="responder-name">${data.responderName}</span>
-                <span class="responder-eta">${data.eta}</span>
+                <span class="responder-name">${escapeHtml(data.responderName)}</span>
+                <span class="responder-eta">${escapeHtml(data.eta)}</span>
             `;
             list.appendChild(item);
         }
@@ -1799,17 +1777,34 @@
             }
         }
 
-        function logout() {
-            localStorage.removeItem('rubisos_user');
-            localStorage.removeItem('rubisos_token');
-            currentUser = null;
+        async function logout() {
+            try {
+                await api('/api/auth/logout', { method: 'POST' });
+            } catch (error) {
+                console.error('Could not end the session on the server:', error);
+            }
+            endLocalSession('Logged out');
+        }
+
+        // Forgets everything about this user, so the next person on this device sees none of it
+        function endLocalSession(message) {
+            ['user', 'token', 'notifications', 'responses'].forEach(key => localStorage.removeItem(`rubisos_${key}`));
             if (socket) socket.disconnect();
-            showScreen('screen-login');
-            showToast('Logged out successfully', 'success');
-            closeMenu();
-            
-            // Clear form fields
+            currentUser = null;
+            currentAlertId = null;
+            incomingAlertData = null;
+            respondingAlertId = null;
+            notifications = [];
+            activeLiveAlerts = [];
+            myResponses.clear();
+            document.getElementById('activeAlertSection').style.display = 'none';
+            closeModal('incomingAlertModal');
+            closeModal('navigationModal');
+            document.getElementById('registerForm').reset();
             document.getElementById('loginPhone').value = '';
+            showPhoneStep();
+            showScreen('screen-login');
+            showToast(message);
         }
 
         // Load profile data
@@ -1839,13 +1834,7 @@
             };
 
             try {
-                const response = await fetch(`${API_URL}/api/users/profile`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone: currentUser.phone, ...updates })
-                });
-
-                const data = await response.json();
+                const data = await api('/api/users/profile', { method: 'PATCH', body: { phone: currentUser.phone, ...updates } });
                 if (data.success) {
                     currentUser = { ...currentUser, ...updates };
                     localStorage.setItem('rubisos_user', JSON.stringify(currentUser));
@@ -1862,19 +1851,18 @@
             if (!currentUser) return;
             
             try {
-                const response = await fetch(`${API_URL}/api/alerts/user/${currentUser.phone}`);
-                const data = await response.json();
+                const data = await api(`/api/alerts/user/${currentUser.phone}`);
                 
                 const container = document.getElementById('alertsList');
                 if (data.alerts && data.alerts.length > 0) {
                     container.innerHTML = data.alerts.map(alert => `
                         <div class="stat-card" style="margin-bottom: 10px; text-align: left;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                                <span style="font-weight: 600;">${alert.type.toUpperCase()}</span>
-                                <span style="color: ${alert.status === 'active' ? '#44ff44' : '#888'};">${alert.status}</span>
+                                <span style="font-weight: 600;">${escapeHtml(alert.type.toUpperCase())}</span>
+                                <span style="color: ${alert.status === 'active' ? '#44ff44' : '#888'};">${escapeHtml(alert.status)}</span>
                             </div>
                             <p style="color: #888; font-size: 12px;">${new Date(alert.createdAt).toLocaleString()}</p>
-                            <p style="margin-top: 5px;">${alert.location.address}</p>
+                            <p style="margin-top: 5px;">${escapeHtml(alert.location.address)}</p>
                             <p style="color: #ff4444; margin-top: 5px;">${alert.responderCount} responders</p>
                         </div>
                     `).join('');
@@ -1896,8 +1884,7 @@
             if (!currentUser || !currentLocation) return;
             
             try {
-                const response = await fetch(`${API_URL}/api/users/nearby?lat=${currentLocation.lat}&lng=${currentLocation.lng}&radius=10`);
-                const data = await response.json();
+                const data = await api(`/api/users/nearby?lat=${currentLocation.lat}&lng=${currentLocation.lng}&radius=10`);
                 
                 document.getElementById('nearbyOnline').textContent = data.count || 0;
                 
@@ -1908,8 +1895,8 @@
                             <div style="display: flex; align-items: center; gap: 10px;">
                                 <span style="font-size: 24px;">👤</span>
                                 <div>
-                                    <div class="responder-name">${user.name}</div>
-                                    <div style="color: #888; font-size: 12px;">${user.distance} km away</div>
+                                    <div class="responder-name">${escapeHtml(user.name)}</div>
+                                    <div style="color: #888; font-size: 12px;">${escapeHtml(user.distance)} km away</div>
                                 </div>
                             </div>
                             <span style="color: #44ff44; font-size: 12px;">● Online</span>
@@ -1944,13 +1931,7 @@
             };
 
             try {
-                const response = await fetch(`${API_URL}/api/users/settings`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone: currentUser.phone, ...settings })
-                });
-
-                const data = await response.json();
+                const data = await api('/api/users/settings', { method: 'PATCH', body: { phone: currentUser.phone, ...settings } });
                 if (data.success) {
                     currentUser = { ...currentUser, ...settings };
                     localStorage.setItem('rubisos_user', JSON.stringify(currentUser));
@@ -2012,10 +1993,10 @@
                 return `
                     <div class="stat-card" style="margin-bottom: 10px; text-align: left; ${unreadStyle}">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                            <span style="font-weight: 600;">${icon} ${n.title}</span>
+                            <span style="font-weight: 600;">${icon} ${escapeHtml(n.title)}</span>
                             <span style="color: #888; font-size: 12px;">${timeAgo}</span>
                         </div>
-                        <p style="color: #ccc; font-size: 14px;">${n.message}</p>
+                        <p style="color: #ccc; font-size: 14px;">${escapeHtml(n.message)}</p>
                         ${n.data && n.data.alertId ? `
                             <button class="btn btn-primary" style="margin-top: 10px; font-size: 14px; padding: 10px;" 
                                 onclick="viewAlert('${n.data.alertId}')">

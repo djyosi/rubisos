@@ -1,49 +1,25 @@
 // End-to-end tests of the SOS flow: the real server, driven by real browser users.
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const net = require('node:net');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
+const { startServer, loginThroughUI } = require('./helpers');
 
 const TEL_AVIV = { latitude: 32.08, longitude: 34.78 };
 const NEARBY = { latitude: 32.09, longitude: 34.78 }; // ~1.1 km north
 
-let server, browser, url;
+let server, browser;
 let contexts = [];
 let pageErrors = [];
 let userCounter = 0;
 
-function freePort() {
-    return new Promise((resolve, reject) => {
-        const probe = net.createServer().once('error', reject);
-        probe.listen(0, () => {
-            const { port } = probe.address();
-            probe.close(() => resolve(port));
-        });
-    });
-}
-
 before(async () => {
-    const port = await freePort();
-    url = `http://localhost:${port}`;
-    server = spawn(process.execPath, ['index.js'], {
-        cwd: path.join(__dirname, '../server'),
-        env: { ...process.env, PORT: port, MONGODB_URI: 'mongodb://127.0.0.1:1/none' },
-        stdio: 'ignore'
-    });
-    for (let i = 0; ; i++) {
-        try { await fetch(`${url}/api/health`); break; } catch (error) {
-            if (i > 50) throw error;
-            await new Promise(r => setTimeout(r, 100));
-        }
-    }
+    server = await startServer();
     browser = await chromium.launch();
 });
 
 after(async () => {
     await browser?.close();
-    server?.kill();
+    server?.stop();
 });
 
 afterEach(async () => {
@@ -57,11 +33,7 @@ afterEach(async () => {
 // Registers a user and logs them in through the UI. geo: null means GPS is denied.
 async function login(name, geo = TEL_AVIV) {
     const phone = `+972500${String(++userCounter).padStart(6, '0')}`;
-    await fetch(`${url}/api/users/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, name, dateOfBirth: '1990-01-01' })
-    });
+    await server.signUp(phone, name);
     const context = await browser.newContext(
         geo ? { geolocation: geo, permissions: ['geolocation'] } : {}
     );
@@ -69,9 +41,7 @@ async function login(name, geo = TEL_AVIV) {
     const page = await context.newPage();
     page.setDefaultTimeout(4000);
     page.on('pageerror', e => pageErrors.push(`${name}: ${e.message}`));
-    await page.goto(url);
-    await page.fill('#loginPhone', phone);
-    await page.click('#loginForm button[type=submit]');
+    await loginThroughUI(page, server, phone);
     await page.locator('#screen-home.active').waitFor();
     await page.locator('#connectionBar.connected').waitFor({ state: 'attached' });
     await page.waitForTimeout(300); // GPS + socket registration
@@ -92,10 +62,13 @@ async function sendSOS(page) {
 const toast = (page, text) => page.locator('#toast', { hasText: text }).waitFor();
 const incoming = page => page.locator('#incomingAlertModal.active').waitFor();
 
-async function activeAlertFrom(name) {
-    const { alerts } = await (await fetch(`${url}/api/alerts/all-active`)).json();
-    return alerts.find(a => a.senderName === name);
-}
+// The sender's own alert, as the server reports it
+const activeAlertOf = page => page.evaluate(async () => {
+    const response = await fetch('/api/alerts/all-active', {
+        headers: { Authorization: `Bearer ${localStorage.getItem('rubisos_token')}` }
+    });
+    return (await response.json()).alerts.find(a => a.senderName === currentUser.name) || null;
+});
 
 test('tapping SOS opens the alert screen, and a reload keeps you logged in', async () => {
     const page = await login('Starter');
@@ -119,7 +92,7 @@ test('an SOS works when GPS only becomes available after connecting', async () =
     await sender.context().grantPermissions(['geolocation']);
     await sender.context().setGeolocation(TEL_AVIV);
     await sendSOS(sender);
-    assert.equal((await activeAlertFrom('LateGps')).location.lat, TEL_AVIV.latitude);
+    assert.equal((await activeAlertOf(sender)).location.lat, TEL_AVIV.latitude);
 });
 
 test('an SOS without any location says it was not sent', async () => {
@@ -131,7 +104,7 @@ test('an SOS without any location says it was not sent', async () => {
 
 test('an SOS the server rejects says it was not sent', async () => {
     const sender = await login('Ghost');
-    await sender.evaluate(() => { currentUser.phone = '+972599999999'; }); // unknown to the server
+    await sender.evaluate(() => { currentLocation = { lat: 999, lng: 0 }; }); // not a place
     await tapSend(sender);
     await toast(sender, 'SOS NOT sent');
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
@@ -143,7 +116,7 @@ test('an SOS sent while disconnected does not claim success', async () => {
     await tapSend(sender);
     await sender.locator('#toast', { hasText: 'No confirmation' }).waitFor({ timeout: 12000 });
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
-    assert.equal(await activeAlertFrom('Offline'), undefined);
+    assert.equal(await activeAlertOf(sender), null);
 });
 
 test('accepting an alert gives working navigation links and tells the sender', async () => {
@@ -164,7 +137,7 @@ test('cancelling ends the alert for the server and for helpers who have not answ
     await incoming(helper);
     await sender.click('#cancelAlertBtn');
     await toast(sender, 'Alert cancelled');
-    assert.equal(await activeAlertFrom('Erin'), undefined);
+    assert.equal(await activeAlertOf(sender), null);
     await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
 });
 
@@ -184,7 +157,7 @@ test('the sender can still cancel after reloading the page', async () => {
     await sender.locator('#activeAlertSection').waitFor();
     await sender.click('#cancelAlertBtn');
     await toast(sender, 'Alert cancelled');
-    assert.equal(await activeAlertFrom('Reloader'), undefined);
+    assert.equal(await activeAlertOf(sender), null);
 });
 
 test('another alert being cancelled does not close your navigation', async () => {
@@ -207,7 +180,7 @@ test('another alert being cancelled does not close your navigation', async () =>
 test('a helper stays reachable when an older connection closes', async () => {
     const helper = await login('TwoTabs', NEARBY);
     const newer = await helper.context().newPage();
-    await newer.goto(url);
+    await newer.goto(server.url);
     await newer.locator('#connectionBar.connected').waitFor({ state: 'attached' });
     await newer.waitForTimeout(300);
     await helper.close();
@@ -227,11 +200,11 @@ test('a helper without GPS is alerted, with the distance shown as unknown', asyn
 test('Live Alerts lists an emergency and responding shows the real ETA', async () => {
     const sender = await login('Judy');
     await sendSOS(sender);
-    const helper = await login('Ken', { latitude: 32.17, longitude: 34.78 }); // ~10 km = 20 min
+    const helper = await login('Ken', { latitude: 32.16, longitude: 34.78 }); // ~9 km = 18 min
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Judy' }).click();
     await helper.click('#incidentResponseButtons .btn-success');
-    await helper.locator('#myResponseETA', { hasText: 'ETA: 20 min' }).waitFor();
+    await helper.locator('#myResponseETA', { hasText: 'ETA: 18 min' }).waitFor();
     await sender.locator('#respondersList', { hasText: 'Ken' }).waitFor();
 });
 

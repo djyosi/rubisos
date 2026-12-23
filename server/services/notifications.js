@@ -70,11 +70,31 @@ class NotificationService {
         return results;
     }
 
-    // SMS fallback (using Twilio or similar)
+    twilioConfig() {
+        const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM: from } = process.env;
+        return sid && token && from ? { sid, token, from } : null;
+    }
+
+    // In development texts are printed to the server log instead. Never in production:
+    // they contain login codes.
+    canSendSMS() {
+        return !!this.twilioConfig() || process.env.NODE_ENV !== 'production';
+    }
+
+    // Rejects if the text could not be sent
     async sendSMS(phoneNumber, message) {
-        // TODO: Implement SMS using Twilio
-        console.log(`SMS to ${phoneNumber}: ${message}`);
-        return { success: true };
+        const twilio = this.twilioConfig();
+        if (!twilio) {
+            if (!this.canSendSMS()) throw new Error('No SMS provider configured');
+            console.log(`[dev] SMS to ${phoneNumber}: ${message}`);
+            return;
+        }
+
+        await axios.post(
+            `https://api.twilio.com/2010-04-01/Accounts/${twilio.sid}/Messages.json`,
+            new URLSearchParams({ To: phoneNumber, From: twilio.from, Body: message }),
+            { auth: { username: twilio.sid, password: twilio.token }, timeout: 10000 }
+        );
     }
 }
 

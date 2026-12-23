@@ -10,10 +10,7 @@ const { v4: uuidv4 } = require('uuid');
 const connectDB = require('./services/database');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
-
-// Models (for when MongoDB is available)
-const User = require('./models/User');
-const Alert = require('./models/Alert');
+const { createAuth, isValidPhone } = require('./services/auth');
 
 // Routes
 const userRoutes = require('./routes/users');
@@ -28,6 +25,8 @@ const io = new Server(server, {
     }
 });
 
+app.set('trust proxy', 1); // the hosting provider's proxy adds the caller's address
+
 // Middleware
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
@@ -38,9 +37,10 @@ const inMemoryUsers = new Map();
 const inMemoryAlerts = new Map();
 const activeSockets = new Map();
 
-// Export for routes
-app.locals.inMemoryUsers = inMemoryUsers;
-app.locals.inMemoryAlerts = inMemoryAlerts;
+const auth = createAuth({
+    sendSMS: (phone, message) => NotificationService.sendSMS(phone, message),
+    maxCodesPerIp: Number(process.env.AUTH_CODES_PER_IP) || undefined
+});
 
 // Connect to database (non-blocking)
 connectDB().catch(err => {
@@ -49,122 +49,148 @@ connectDB().catch(err => {
 
 // ============ API ENDPOINTS ============
 
-// Login
-app.post('/api/users/login', async (req, res) => {
-    try {
-        const { phone } = req.body;
-        console.log('Login attempt:', phone);
-        
-        let user = inMemoryUsers.get(phone);
-        
-        if (!user) {
-            console.log('User not found:', phone);
-            return res.status(404).json({ success: false, error: 'User not found' });
-        }
+const ALERT_TYPES = ['medical', 'fire', 'security', 'accident', 'other'];
 
-        console.log('User found:', user.name);
-        res.json({
-            success: true,
-            user: {
-                id: user.id,
-                phone: user.phone,
-                name: user.name,
-                dateOfBirth: user.dateOfBirth,
-                homeAddress: user.homeAddress,
-                bloodType: user.bloodType,
-                age: user.dateOfBirth ? Math.floor((new Date() - new Date(user.dateOfBirth)) / 31536000000) : null
-            }
-        });
+const cleanText = (value, maxLength) => (typeof value === 'string' ? value.trim().slice(0, maxLength) : '');
+
+// Returns only valid coordinates, or null
+function cleanLocation(location) {
+    const { lat, lng, accuracy } = location || {};
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !GeoService.isValidCoordinates(lat, lng)) return null;
+    return { lat, lng, ...(Number.isFinite(accuracy) && { accuracy }) };
+}
+
+function describeUser(user) {
+    return {
+        id: user.id,
+        phone: user.phone,
+        name: user.name,
+        dateOfBirth: user.dateOfBirth,
+        homeAddress: user.homeAddress,
+        bloodType: user.bloodType,
+        age: Math.floor((new Date() - user.dateOfBirth) / 31536000000)
+    };
+}
+
+// Alerts are visible to the sender, to everyone alerted, and to users within their own radius
+function canSeeAlert(alert, user) {
+    if (!user) return false;
+    const involved = [...alert.recipients, ...alert.responders].some(p => p.phone === user.phone);
+    if (alert.senderPhone === user.phone || involved) return true;
+    const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
+    return km !== null && km <= user.alertRadius;
+}
+
+// Phone numbers are shared only between the sender and the people responding
+function describeAlert(alert, viewer) {
+    const isSender = alert.senderPhone === viewer.phone;
+    const isResponder = alert.responders.some(r => r.phone === viewer.phone);
+    return {
+        alertId: alert.alertId,
+        type: alert.type,
+        status: alert.status,
+        senderName: alert.senderName,
+        ...((isSender || isResponder) && { senderPhone: alert.senderPhone }),
+        location: alert.location,
+        description: alert.description,
+        createdAt: alert.createdAt,
+        responderCount: alert.responders.length,
+        responders: alert.responders.map(r => ({
+            name: r.name,
+            eta: r.eta,
+            status: r.status,
+            ...(isSender && { phone: r.phone })
+        }))
+    };
+}
+
+// Text a login code. The answer never reveals whether the phone has an account.
+app.post('/api/auth/request-code', async (req, res) => {
+    const { phone } = req.body || {};
+    if (!isValidPhone(phone)) {
+        return res.status(400).json({ success: false, error: 'Invalid phone format. Use +972XXXXXXXXX' });
+    }
+    if (!NotificationService.canSendSMS()) {
+        console.error('Login is unavailable: set the TWILIO_* variables (see DEPLOY.md)');
+        return res.status(503).json({ success: false, error: 'Login is temporarily unavailable' });
+    }
+    try {
+        if (!(await auth.requestCode(phone, req.ip))) {
+            return res.status(429).json({ success: false, error: 'Too many codes requested. Try again in an hour.' });
+        }
+        res.json({ success: true });
     } catch (error) {
-        console.error('Login error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        console.error('Could not send the login code:', error.message);
+        res.status(502).json({ success: false, error: 'Could not send the code. Please try again.' });
     }
 });
 
-// Register
-app.post('/api/users/register', async (req, res) => {
-    try {
-        const { phone, name, dateOfBirth, homeAddress, bloodType } = req.body;
-        console.log('Register attempt:', phone, name);
-        
-        let existingUser = inMemoryUsers.get(phone);
-        
-        if (existingUser) {
-            console.log('User already exists:', phone);
-            return res.json({
-                success: true,
-                message: 'User already exists',
-                user: {
-                    id: existingUser.id,
-                    phone: existingUser.phone,
-                    name: existingUser.name
-                }
-            });
-        }
-
-        const user = {
-            id: 'user_' + Date.now(),
-            phone,
-            name,
-            dateOfBirth: new Date(dateOfBirth),
-            homeAddress,
-            bloodType,
-            isOnline: false,
-            canReceiveAlerts: true,
-            alertRadius: 10,
-            alertsSent: 0,
-            alertsResponded: 0,
-            createdAt: new Date()
-        };
-
-        inMemoryUsers.set(phone, user);
-
-        const age = Math.floor((new Date() - new Date(dateOfBirth)) / 31536000000);
-        console.log('User created:', name, age);
-
-        res.status(201).json({
-            success: true,
-            message: 'User registered successfully',
-            user: {
-                id: user.id,
-                phone: user.phone,
-                name: user.name,
-                age
-            }
-        });
-    } catch (error) {
-        console.error('Registration error:', error);
-        res.status(500).json({ success: false, error: error.message });
+// Exchange the code for a session. user is null when the phone has no account yet.
+app.post('/api/auth/verify', (req, res) => {
+    const { phone, code } = req.body || {};
+    const token = auth.verifyCode(phone, code);
+    if (!token) {
+        return res.status(401).json({ success: false, error: 'Wrong or expired code' });
     }
+    const user = inMemoryUsers.get(phone);
+    res.json({ success: true, token, user: user ? describeUser(user) : null });
 });
 
-// Get ALL active alerts
+app.post('/api/auth/logout', auth.requireAuth, (req, res) => {
+    auth.endSession(req.session);
+    io.in(`session:${req.session.id}`).disconnectSockets(true);
+    res.json({ success: true });
+});
+
+// Everything below needs a session, and can only act for the logged-in phone
+app.use(['/api/users', '/api/alerts'], auth.requireAuth, auth.requireOwnPhone);
+
+// Create the account for the verified phone
+app.post('/api/users/register', (req, res) => {
+    const { phone } = req.session;
+    const { dateOfBirth, homeAddress, bloodType } = req.body || {};
+    const name = cleanText(req.body?.name, 100);
+    const birthDate = new Date(typeof dateOfBirth === 'string' ? dateOfBirth : NaN);
+
+    if (!name || isNaN(birthDate)) {
+        return res.status(400).json({ success: false, error: 'Name and date of birth are required' });
+    }
+    if (inMemoryUsers.has(phone)) {
+        return res.status(409).json({ success: false, error: 'This phone already has an account' });
+    }
+
+    const user = {
+        id: `user_${uuidv4()}`,
+        phone,
+        name,
+        dateOfBirth: birthDate,
+        homeAddress: {
+            street: cleanText(homeAddress?.street, 200),
+            city: cleanText(homeAddress?.city, 100),
+            country: cleanText(homeAddress?.country, 100),
+            postcode: cleanText(homeAddress?.postcode, 20),
+            coordinates: cleanLocation(homeAddress?.coordinates)
+        },
+        bloodType: cleanText(bloodType, 3),
+        isOnline: false,
+        canReceiveAlerts: true,
+        alertRadius: 10,
+        alertsSent: 0,
+        alertsResponded: 0,
+        createdAt: new Date()
+    };
+    inMemoryUsers.set(phone, user);
+    res.status(201).json({ success: true, user: describeUser(user) });
+});
+
+// Active alerts this user may see
 app.get('/api/alerts/all-active', (req, res) => {
-    try {
-        const alerts = Array.from(inMemoryAlerts.values())
-            .filter(a => a.status === 'active')
-            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-
-        res.json({
-            success: true,
-            count: alerts.length,
-            alerts: alerts.map(a => ({
-                alertId: a.alertId,
-                type: a.type,
-                status: a.status,
-                senderName: a.senderName,
-                senderPhone: a.senderPhone,
-                location: a.location,
-                description: a.description,
-                createdAt: a.createdAt,
-                responderCount: a.responders ? a.responders.filter(r => r.status === 'coming' || r.status === 'arrived').length : 0,
-                responders: a.responders || []
-            }))
-        });
-    } catch (error) {
-        console.error('Get all active alerts error:', error);
-        res.status(500).json({ success: false, error: error.message });
-    }
+    const viewer = inMemoryUsers.get(req.session.phone);
+    const alerts = Array.from(inMemoryAlerts.values())
+        .filter(a => a.status === 'active' && canSeeAlert(a, viewer))
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map(a => describeAlert(a, viewer));
+    res.json({ success: true, count: alerts.length, alerts });
 });
 
 // Other routes
@@ -172,6 +198,15 @@ app.use('/api/users', userRoutes);
 app.use('/api/alerts', alertRoutes);
 
 // ============ SOCKET.IO ============
+
+// Only logged-in users may connect. The phone always comes from the session.
+io.use((socket, next) => {
+    const session = auth.getSession(socket.handshake.auth?.token);
+    if (!session) return next(new Error('unauthorized'));
+    socket.userPhone = session.phone;
+    socket.join(`session:${session.id}`);
+    next();
+});
 
 io.on('connection', (socket) => {
     // Answers the client's request: always through the acknowledgement when it asked
@@ -186,7 +221,8 @@ io.on('connection', (socket) => {
     // Register user with socket
     socket.on('register', (data, ack) => {
         try {
-            const { phone, location } = data;
+            const phone = socket.userPhone;
+            const location = cleanLocation(data?.location);
             const user = inMemoryUsers.get(phone);
             
             if (!user) {
@@ -203,10 +239,9 @@ io.on('connection', (socket) => {
             if (location) user.currentLocation = { ...location, timestamp: new Date() };
             
             socket.userId = user.id;
-            socket.userPhone = user.phone;
             activeSockets.set(user.id, socket.id);
             
-            console.log(`✅ User registered: ${user.name} (${phone})`);
+            console.log(`✅ User online: ${user.id}`);
             
             // Count nearby helpers
             let nearbyCount = 0;
@@ -247,43 +282,45 @@ io.on('connection', (socket) => {
 
     // Update location
     socket.on('update-location', (data) => {
-        if (socket.userPhone) {
-            const user = inMemoryUsers.get(socket.userPhone);
-            if (user) {
-                user.currentLocation = { ...data.location, timestamp: new Date() };
-                user.lastActive = new Date();
-            }
+        const user = inMemoryUsers.get(socket.userPhone);
+        const location = cleanLocation(data?.location);
+        if (user && location) {
+            user.currentLocation = { ...location, timestamp: new Date() };
+            user.lastActive = new Date();
         }
     });
 
     // Send SOS alert
     socket.on('send-sos', (data, ack) => {
         try {
-            if (!socket.userPhone) {
-                reply(ack, 'alert-error', { success: false, error: 'Not registered' });
-                return;
-            }
-
             const sender = inMemoryUsers.get(socket.userPhone);
             if (!sender) {
                 reply(ack, 'alert-error', { success: false, error: 'Sender not found' });
                 return;
             }
 
+            const location = cleanLocation(data?.location);
+            if (!location) {
+                reply(ack, 'alert-error', { success: false, error: 'Your location is not valid' });
+                return;
+            }
+
+            const type = ALERT_TYPES.includes(data.type) ? data.type : 'other';
+            const address = cleanText(data.address, 200) || 'Unknown location';
             const alertId = uuidv4();
             const alert = {
                 alertId,
-                type: data.type || 'other',
-                priority: data.type === 'medical' ? 'critical' : 'high',
+                type,
+                priority: type === 'medical' ? 'critical' : 'high',
                 senderId: sender.id,
                 senderName: sender.name,
                 senderPhone: sender.phone,
                 location: {
-                    lat: data.location.lat,
-                    lng: data.location.lng,
-                    address: data.address || 'Unknown location'
+                    lat: location.lat,
+                    lng: location.lng,
+                    address
                 },
-                description: data.description,
+                description: cleanText(data.description, 1000),
                 createdAt: new Date(),
                 expiresAt: new Date(Date.now() + 60 * 60 * 1000),
                 status: 'active',
@@ -294,13 +331,13 @@ io.on('connection', (socket) => {
 
             // Store alert
             inMemoryAlerts.set(alertId, alert);
-            console.log(`🚨 SOS Alert created: ${alertId} by ${sender.name}`);
+            console.log(`🚨 SOS Alert created: ${alertId}`);
 
             // Find and notify nearby users
             let notifiedCount = 0;
             inMemoryUsers.forEach((user, phone) => {
                 if (phone !== sender.phone && user.isOnline && user.canReceiveAlerts !== false) {
-                    const trip = GeoService.describeTrip(user.currentLocation, data.location);
+                    const trip = GeoService.describeTrip(user.currentLocation, location);
                     const radius = user.alertRadius || sender.alertRadius || 50; // 50km default for testing
                     
                     // Helpers whose location is unknown are alerted too: they may be close
@@ -310,12 +347,11 @@ io.on('connection', (socket) => {
                                 alertId,
                                 senderId: sender.id,
                                 senderName: sender.name,
-                                senderPhone: sender.phone,
-                                location: data.location,
-                                address: data.address || 'Unknown location',
+                                location,
+                                address,
                                 distance: trip.distance,
                                 eta: trip.eta.formatted,
-                                emergencyType: data.type || 'emergency',
+                                emergencyType: type,
                                 timestamp: new Date(),
                                 priority: alert.priority
                             });
@@ -335,7 +371,7 @@ io.on('connection', (socket) => {
             alert.totalNotified = notifiedCount;
             sender.alertsSent = (sender.alertsSent || 0) + 1;
             
-            console.log(`🚨 SOS from ${sender.name}! Notified ${notifiedCount} nearby users`);
+            console.log(`🚨 SOS ${alertId} notified ${notifiedCount} nearby users`);
 
             reply(ack, 'alert-sent', {
                 success: true,
@@ -352,11 +388,11 @@ io.on('connection', (socket) => {
     // Respond to alert
     socket.on('respond-to-alert', (data, ack) => {
         try {
-            const { alertId } = data;
+            const { alertId } = data || {};
             const responder = inMemoryUsers.get(socket.userPhone);
             const alert = inMemoryAlerts.get(alertId);
             
-            if (!alert || !responder) {
+            if (!alert || !responder || !canSeeAlert(alert, responder)) {
                 reply(ack, 'response-error', { success: false, error: 'Alert or responder not found' });
                 return;
             }
@@ -405,13 +441,14 @@ io.on('connection', (socket) => {
             reply(ack, 'navigation-data', {
                 success: true,
                 alertId,
+                senderPhone: alert.senderPhone,
                 destination: alert.location,
                 eta,
                 distance,
                 ...navUrls
             });
 
-            console.log(`🚗 ${responder.name} is responding to alert ${alertId}`);
+            console.log(`🚗 ${responder.id} is responding to alert ${alertId}`);
         } catch (error) {
             console.error('Respond error:', error);
             reply(ack, 'response-error', { success: false, error: error.message });
@@ -421,7 +458,7 @@ io.on('connection', (socket) => {
     // Mark as arrived
     socket.on('mark-arrived', (data) => {
         try {
-            const { alertId } = data;
+            const { alertId } = data || {};
             const responder = inMemoryUsers.get(socket.userPhone);
             const alert = inMemoryAlerts.get(alertId);
 
@@ -444,7 +481,7 @@ io.on('connection', (socket) => {
                 }
 
                 socket.emit('arrived-confirmed', { alertId });
-                console.log(`🎉 ${responder.name} arrived at alert ${alertId}`);
+                console.log(`🎉 ${responder.id} arrived at alert ${alertId}`);
             }
         } catch (error) {
             console.error('Mark arrived error:', error);
@@ -454,8 +491,7 @@ io.on('connection', (socket) => {
     // Cancel alert
     socket.on('cancel-alert', (data, ack) => {
         try {
-            const { alertId } = data;
-            const user = inMemoryUsers.get(socket.userPhone);
+            const { alertId } = data || {};
             const alert = inMemoryAlerts.get(alertId);
 
             if (!alert || alert.senderPhone !== socket.userPhone) {
@@ -475,7 +511,7 @@ io.on('connection', (socket) => {
             });
 
             reply(ack, 'alert-cancelled-confirmed', { success: true, alertId });
-            console.log(`❌ Alert ${alertId} cancelled by ${user?.name}`);
+            console.log(`❌ Alert ${alertId} cancelled`);
         } catch (error) {
             console.error('Cancel alert error:', error);
             reply(ack, 'alert-error', { success: false, error: error.message });

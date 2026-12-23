@@ -7,6 +7,12 @@ const GeoService = require('../services/geolocation');
 const NotificationService = require('../services/notifications');
 const { v4: uuidv4 } = require('uuid');
 
+// Alert history is private to its owner
+router.param('phone', (req, res, next, phone) => {
+    if (phone !== req.session.phone) return res.status(403).json({ success: false, error: 'Not authorized' });
+    next();
+});
+
 // Send SOS Alert
 router.post('/send', async (req, res) => {
     try {
@@ -223,6 +229,11 @@ router.get('/:alertId', async (req, res) => {
 
         if (!alert) {
             return res.status(404).json({ success: false, error: 'Alert not found' });
+        }
+
+        const participants = [alert.senderPhone, ...alert.responders.map(r => r.phone)];
+        if (!participants.includes(req.session.phone)) {
+            return res.status(403).json({ success: false, error: 'Not authorized' });
         }
 
         res.json({

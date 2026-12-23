@@ -1,0 +1,94 @@
+// services/auth.js - Phone verification codes and login sessions
+const crypto = require('crypto');
+
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const CODE_LIFETIME = 5 * MINUTE;
+const SESSION_LIFETIME = 30 * 24 * HOUR;
+const MAX_GUESSES = 5;
+const MAX_CODES_PER_PHONE = 5; // per hour
+
+const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
+
+const PHONE_FORMAT = /^\+972[0-9]{9}$/;
+const isValidPhone = (phone) => typeof phone === 'string' && PHONE_FORMAT.test(phone);
+
+function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20 }) {
+    const codes = new Map();    // phone -> { code, expiresAt, guessesLeft }
+    const requests = new Map(); // 'phone:...' or 'ip:...' -> times of recent code requests
+    const sessions = new Map(); // hash of the token -> { id, phone, expiresAt }
+
+    function removeExpired() {
+        for (const store of [codes, sessions]) {
+            store.forEach((entry, key) => { if (entry.expiresAt < now()) store.delete(key); });
+        }
+        requests.forEach((times, key) => {
+            const recent = times.filter(time => time > now() - HOUR);
+            if (recent.length) requests.set(key, recent);
+            else requests.delete(key);
+        });
+    }
+
+    // Texts a new code. Resolves with false when too many were requested.
+    async function requestCode(phone, ip) {
+        removeExpired();
+        const phoneRequests = requests.get(`phone:${phone}`) || [];
+        const ipRequests = requests.get(`ip:${ip}`) || [];
+        if (phoneRequests.length >= MAX_CODES_PER_PHONE || ipRequests.length >= maxCodesPerIp) return false;
+        requests.set(`phone:${phone}`, [...phoneRequests, now()]);
+        requests.set(`ip:${ip}`, [...ipRequests, now()]);
+
+        const code = String(crypto.randomInt(1000000)).padStart(6, '0');
+        codes.set(phone, { code, expiresAt: now() + CODE_LIFETIME, guessesLeft: MAX_GUESSES });
+        await sendSMS(phone, `Your rubiSOS code is ${code}. Never share it with anyone.`);
+        return true;
+    }
+
+    // Returns a session token for the phone, or null if the code is wrong or expired
+    function verifyCode(phone, code) {
+        const entry = codes.get(phone);
+        if (!entry || entry.expiresAt < now() || typeof code !== 'string') return null;
+
+        if (!crypto.timingSafeEqual(Buffer.from(hash(code)), Buffer.from(hash(entry.code)))) {
+            entry.guessesLeft -= 1;
+            if (entry.guessesLeft === 0) codes.delete(phone);
+            return null;
+        }
+
+        codes.delete(phone);
+        const token = crypto.randomBytes(32).toString('hex');
+        const id = hash(token); // only the hash is kept, so stored sessions cannot be replayed
+        sessions.set(id, { id, phone, expiresAt: now() + SESSION_LIFETIME });
+        return token;
+    }
+
+    function getSession(token) {
+        if (typeof token !== 'string' || !token) return null;
+        const session = sessions.get(hash(token));
+        return session && session.expiresAt >= now() ? session : null;
+    }
+
+    const endSession = (session) => sessions.delete(session.id);
+
+    // Express middleware: sets req.session, or answers 401
+    function requireAuth(req, res, next) {
+        const [, token] = (req.get('Authorization') || '').match(/^Bearer (.+)$/) || [];
+        req.session = getSession(token);
+        if (!req.session) return res.status(401).json({ success: false, error: 'Please log in again' });
+        next();
+    }
+
+    // Express middleware: a request may only name the phone it is logged in with
+    function requireOwnPhone(req, res, next) {
+        const { phone, senderPhone, responderPhone } = req.body || {};
+        const claimed = [phone, senderPhone, responderPhone].filter(value => value !== undefined);
+        if (claimed.some(value => value !== req.session.phone)) {
+            return res.status(403).json({ success: false, error: 'Not authorized' });
+        }
+        next();
+    }
+
+    return { requestCode, verifyCode, getSession, endSession, requireAuth, requireOwnPhone };
+}
+
+module.exports = { createAuth, isValidPhone };
