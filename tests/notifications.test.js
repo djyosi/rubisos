@@ -151,3 +151,47 @@ test('the app can be installed, and explains how on an iPhone', async t => {
     await loginThroughUI(page, server, phone);
     await page.locator('#notificationCard', { hasText: 'Add to Home Screen' }).waitFor({ timeout: 4000 });
 });
+
+// Registers a new user in a browser that answers the notification question with `answer`
+async function registerAnswering(t, answer) {
+    const phone = nextPhone();
+    const context = await browser.newContext({ geolocation: { latitude: 51.5, longitude: -0.1 }, permissions: ['geolocation'] });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    await page.addInitScript(({ answer, keys }) => {
+        window.asked = [];
+        window.Notification = { permission: 'default', requestPermission: async () => {
+            asked.push({ byTap: navigator.userActivation.isActive, screen: document.querySelector('.screen.active').id });
+            await new Promise(r => setTimeout(r, 1000)); // people take a moment to answer
+            return (Notification.permission = answer);
+        } };
+        window.PushManager = window.PushManager || function () {};
+        const subscription = { options: {}, toJSON: () => ({ endpoint: 'https://web.push.apple.com/new-user', keys }) };
+        Object.defineProperty(navigator.serviceWorker, 'ready', { value: Promise.resolve({
+            pushManager: { getSubscription: async () => null, subscribe: async () => subscription }
+        }) });
+    }, { answer, keys: KEYS });
+    await loginThroughUI(page, server, phone);
+    await page.locator('#screen-register.active').waitFor();
+    for (const [id, value] of Object.entries({
+        regName: 'New User', regDOB: '1990-01-01', regPostcode: 'N1 1AA', regStreet: '1 High St', regCity: 'London', regCountry: 'United Kingdom'
+    })) await page.fill(`#${id}`, value);
+    assert.deepEqual(await page.evaluate(() => asked), []);
+    await page.click('#registerForm button[type=submit]');
+    await page.locator('#screen-home.active').waitFor();
+    assert.deepEqual(await page.evaluate(() => asked), [{ byTap: true, screen: 'screen-register' }]);
+    return page;
+}
+
+test('registering asks for notifications straight away, and allowing them is enough', async t => {
+    const page = await registerAnswering(t, 'granted');
+    const saved = await page.waitForResponse('**/api/users/push-subscription');
+    assert.equal(saved.status(), 200);
+    await page.locator('#notificationCard').waitFor({ state: 'hidden' });
+});
+
+test('refusing notifications still registers, and explains what will be missed', async t => {
+    const page = await registerAnswering(t, 'denied');
+    await page.locator('#notificationCard', { hasText: 'Notifications are blocked' }).waitFor();
+});

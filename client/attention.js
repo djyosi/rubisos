@@ -99,7 +99,8 @@ function updateNotificationCard() {
 async function enableNotifications() {
     try {
         await Notification.requestPermission(); // must come directly from the tap
-        if (await subscribeToPush()) showToast('Notifications are on', 'success');
+        // While registering there is no account yet: openHome() subscribes once there is
+        if (currentUser && await subscribeToPush()) showToast('Notifications are on', 'success');
     } catch (error) {
         console.error('Could not turn on notifications:', error);
         showToast('Could not turn on notifications. Please try again.', 'error');

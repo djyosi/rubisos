@@ -1432,6 +1432,8 @@
         // Handle registration
         async function handleRegister(e) {
             e.preventDefault();
+            // Asked now because iPhones only show the question as a direct result of a tap
+            if (pushSupported() && Notification.permission === 'default') enableNotifications();
 
             const name = document.getElementById('regName').value.trim();
             const dateOfBirth = document.getElementById('regDOB').value;
