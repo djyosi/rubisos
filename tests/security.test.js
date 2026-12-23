@@ -269,12 +269,13 @@ test('production without an SMS provider refuses logins and never logs a code', 
     assert.doesNotMatch(production.log(), /\d{6}\b.*code|code.*\b\d{6}\b/);
 });
 
-test('UK and Israeli mobiles can log in, and other numbers are refused', async () => {
+test('numbers from any country can log in, but need a country code', async () => {
     const status = async phone =>
         (await server.request('POST', '/api/auth/request-code', { body: { phone } })).status;
-    assert.equal(await status('+447700900001'), 200);
-    assert.equal(await status('+972500000777'), 200);
-    for (const phone of ['+442079460000', '+44770090000', '+15005550006', '07700900001']) {
+    for (const phone of ['+447700900001', '+972500000777', '+12025550123', '+33199000001']) {
+        assert.equal(await status(phone), 200, phone);
+    }
+    for (const phone of ['07700900001', '+07700900001', '+4477', '+4477009000011234', '+44770090000x']) {
         assert.equal(await status(phone), 400, phone);
     }
 });

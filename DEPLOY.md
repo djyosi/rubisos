@@ -41,6 +41,8 @@
    - `NODE_ENV`: production
    - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`: **required**, used to text
      login codes. Without them nobody can log in when `NODE_ENV` is `production`.
+     Numbers from every country are accepted, so allow only the countries you serve in
+     Twilio's SMS geographic permissions, or abuse could run up your bill.
    - `AUTH_CODES_PER_IP`: optional, login codes one address may request per hour (default 20)
 
    Outside production, login codes are printed in the server log instead of being texted.

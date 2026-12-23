@@ -10,9 +10,9 @@ const MAX_CODES_PER_PHONE = 5; // per hour
 
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
-// Israeli numbers and UK mobiles. A short list keeps strangers from running up
-// charges by requesting codes for expensive destinations.
-const PHONE_FORMAT = /^(\+972[0-9]{9}|\+447[0-9]{9})$/;
+// International format: + and the country code, 8 to 15 digits in all.
+// Any country is accepted, so limit the destinations in Twilio's geo permissions.
+const PHONE_FORMAT = /^\+[1-9][0-9]{7,14}$/;
 const isValidPhone = (phone) => typeof phone === 'string' && PHONE_FORMAT.test(phone);
 
 function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20 }) {
