@@ -7,6 +7,7 @@ const SIREN_LENGTH = 60000; // ms
 const siren = new Audio(createSiren());
 siren.loop = true;
 let soundReady = false;
+let isTestingSiren = false;
 let alarmTimer = null; // set while an alert is waiting for an answer
 
 // Two rising tones, as the address of a WAV file made here: it must play without a connection
@@ -58,7 +59,7 @@ async function unlockSound() {
             siren.muted = true;
             await siren.play();
             soundReady = true;
-            if (alarmTimer) siren.muted = false; // an alert arrived in the meantime
+            if (alarmTimer || isTestingSiren) siren.muted = false; // needed in the meantime
             else silenceSiren();
         }
     } catch (error) {
@@ -99,8 +100,12 @@ function reportSiren() {
 
 function testSiren() {
     if (alarmTimer) return;
+    isTestingSiren = true;
     playSiren().catch(() => showToast('Sound is blocked on this device', 'error'));
-    setTimeout(() => { if (!alarmTimer) silenceSiren(); }, 3000);
+    setTimeout(() => {
+        isTestingSiren = false;
+        if (!alarmTimer) silenceSiren();
+    }, 3000);
 }
 
 // ---------- Push notifications ----------

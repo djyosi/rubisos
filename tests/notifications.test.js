@@ -103,6 +103,19 @@ test('the siren can be tried from Settings', async t => {
     assert.equal(await sirenIsHeard(page), false);
 });
 
+test('trying the siren works even as the very first tap', async t => {
+    const page = await login(t, 'Cass');
+    await page.evaluate(() => {
+        navigateTo('settings');
+        soundReady = false;
+        const play = siren.play.bind(siren); // phones take a moment to start playing
+        siren.play = () => play().then(() => new Promise(r => setTimeout(r, 200)));
+    });
+    await page.click('#testSirenBtn');
+    await page.waitForTimeout(700);
+    assert.equal(await sirenIsHeard(page), true);
+});
+
 test('a helper whose app is closed gets a push, and sees the alert on opening the app', async t => {
     const [sender, helper] = await Promise.all([login(t, 'Dee'), login(t, 'Eli')]);
     const endpoint = 'https://web.push.apple.com/eli';
