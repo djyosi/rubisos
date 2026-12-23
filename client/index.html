@@ -591,8 +591,8 @@
         <form id="loginForm">
             <div class="form-group">
                 <label>Phone Number</label>
-                <input type="tel" id="loginPhone" placeholder="+972501234567" required>
-                <small style="color: #888; display: block; margin-top: 5px;">Format: +972XXXXXXXXX</small>
+                <input type="tel" id="loginPhone" placeholder="+447700900123" required>
+                <small style="color: #888; display: block; margin-top: 5px;">UK (+44) or Israeli (+972) mobile, including the country code</small>
             </div>
 
             <button type="submit" class="btn btn-primary">📱 Text me a code</button>
@@ -816,7 +816,7 @@
 
         <div class="form-group">
             <label>Emergency Contact Phone</label>
-            <input type="tel" id="profileEmergencyPhone" placeholder="+972...">
+            <input type="tel" id="profileEmergencyPhone" placeholder="+44...">
         </div>
 
         <button class="btn btn-primary" onclick="saveProfile()">💾 Save Changes</button>
@@ -1338,12 +1338,7 @@
         // Login step 1: text a code to the phone
         async function handleRequestCode(e) {
             e.preventDefault();
-            const phone = document.getElementById('loginPhone').value.trim();
-
-            if (!/^\+972[0-9]{9}$/.test(phone)) {
-                showToast('Invalid phone format. Use +972XXXXXXXXX', 'error');
-                return;
-            }
+            const phone = document.getElementById('loginPhone').value.replace(/[\s().-]/g, '');
 
             try {
                 const data = await api('/api/auth/request-code', { method: 'POST', body: { phone } });

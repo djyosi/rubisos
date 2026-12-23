@@ -268,3 +268,24 @@ test('production without an SMS provider refuses logins and never logs a code', 
     assert.equal(status, 503);
     assert.doesNotMatch(production.log(), /\d{6}\b.*code|code.*\b\d{6}\b/);
 });
+
+test('UK and Israeli mobiles can log in, and other numbers are refused', async () => {
+    const status = async phone =>
+        (await server.request('POST', '/api/auth/request-code', { body: { phone } })).status;
+    assert.equal(await status('+447700900001'), 200);
+    assert.equal(await status('+972500000777'), 200);
+    for (const phone of ['+442079460000', '+44770090000', '+15005550006', '07700900001']) {
+        assert.equal(await status(phone), 400, phone);
+    }
+});
+
+test('a UK number typed with spaces works on the login screen', async () => {
+    const page = await openPage();
+    await page.goto(server.url);
+    await page.fill('#loginPhone', '+44 7700 900-002');
+    await page.click('#loginForm button[type=submit]');
+    await page.locator('#codeForm').waitFor();
+    await page.fill('#loginCode', await server.codeFor('+447700900002'));
+    await page.click('#codeForm button[type=submit]');
+    await page.locator('#screen-register.active').waitFor();
+});

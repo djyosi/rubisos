@@ -108,7 +108,7 @@ function describeAlert(alert, viewer) {
 app.post('/api/auth/request-code', async (req, res) => {
     const { phone } = req.body || {};
     if (!isValidPhone(phone)) {
-        return res.status(400).json({ success: false, error: 'Invalid phone format. Use +972XXXXXXXXX' });
+        return res.status(400).json({ success: false, error: 'Enter a UK or Israeli mobile number starting with +44 or +972' });
     }
     if (!NotificationService.canSendSMS()) {
         console.error('Login is unavailable: set the TWILIO_* variables (see DEPLOY.md)');
