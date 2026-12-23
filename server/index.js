@@ -10,6 +10,7 @@ const { v4: uuidv4 } = require('uuid');
 const connectDB = require('./services/database');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
+const push = require('./services/push');
 const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone } = require('./services/auth');
 
@@ -91,6 +92,31 @@ function notifyHelpers(alert, event, payload) {
     });
 }
 
+// What a helper sees when asked to help
+function describeRequest(alert, helper) {
+    const trip = GeoService.describeTrip(helper.currentLocation, alert.location);
+    return {
+        alertId: alert.alertId,
+        senderName: alert.senderName,
+        location: { lat: alert.location.lat, lng: alert.location.lng },
+        address: alert.location.address,
+        distance: trip.distance,
+        eta: trip.eta.formatted,
+        emergencyType: alert.type,
+        timestamp: alert.createdAt,
+        priority: alert.priority
+    };
+}
+
+// The latest alert still waiting for this helper's answer
+function findPendingAlert(helper) {
+    return Array.from(inMemoryAlerts.values())
+        .filter(a => a.status === 'active' && a.expiresAt > new Date()
+            && a.recipients.some(r => r.phone === helper.phone)
+            && !a.responders.some(r => r.phone === helper.phone))
+        .pop();
+}
+
 // Phone numbers are shared only between the sender and the people responding
 function describeAlert(alert, viewer) {
     const isSender = alert.senderPhone === viewer.phone;
@@ -148,9 +174,12 @@ app.post('/api/auth/verify', (req, res) => {
 
 app.post('/api/auth/logout', auth.requireAuth, (req, res) => {
     auth.endSession(req.session);
+    push.removeSession(inMemoryUsers.get(req.session.phone), req.session.id);
     io.in(`session:${req.session.id}`).disconnectSockets(true);
     res.json({ success: true });
 });
+
+app.get('/api/push-key', (req, res) => res.json({ key: push.publicKey }));
 
 // Everything below needs a session, and can only act for the logged-in phone
 app.use(['/api/users', '/api/alerts'], auth.requireAuth, auth.requireOwnPhone);
@@ -191,6 +220,17 @@ app.post('/api/users/register', (req, res) => {
     };
     inMemoryUsers.set(phone, user);
     res.status(201).json({ success: true, user: describeUser(user) });
+});
+
+// Send this user's alerts to the device, even while the app is closed
+app.post('/api/users/push-subscription', (req, res) => {
+    const user = inMemoryUsers.get(req.session.phone);
+    const subscription = push.cleanSubscription(req.body?.subscription);
+    if (!user || !subscription) {
+        return res.status(400).json({ success: false, error: 'Invalid subscription' });
+    }
+    push.addDevice(user, req.session.id, subscription);
+    res.json({ success: true });
 });
 
 // Active alerts this user may see
@@ -272,10 +312,13 @@ io.on('connection', (socket) => {
                 .filter(a => a.status === 'active' && a.senderPhone === phone)
                 .pop();
 
+            const pendingAlert = findPendingAlert(user);
+
             reply(ack, 'registered', {
                 success: true,
                 userId: user.id,
                 nearbyCount,
+                pendingAlert: pendingAlert ? describeRequest(pendingAlert, user) : null,
                 activeAlert: ownAlert ? {
                     alertId: ownAlert.alertId,
                     responders: ownAlert.responders.map(r => ({
@@ -344,30 +387,24 @@ io.on('connection', (socket) => {
             inMemoryAlerts.set(alertId, alert);
             console.log(`🚨 SOS Alert created: ${alertId}`);
 
-            // Find and notify nearby users
+            // Notify nearby users who have the app open, or who receive push messages
             let notifiedCount = 0;
             inMemoryUsers.forEach((user, phone) => {
-                if (phone !== sender.phone && user.isOnline && user.canReceiveAlerts !== false) {
+                if (phone !== sender.phone && (user.isOnline || push.canPush(user)) && user.canReceiveAlerts !== false) {
                     const trip = GeoService.describeTrip(user.currentLocation, location);
                     const radius = user.alertRadius || sender.alertRadius || 50; // 50km default for testing
                     
                     // Helpers whose location is unknown are alerted too: they may be close
                     if (trip.km === null || trip.km <= radius) {
-                        if (user.socketId) {
-                            io.to(user.socketId).emit('incoming-alert', {
-                                alertId,
-                                senderId: sender.id,
-                                senderName: sender.name,
-                                location,
-                                address,
-                                distance: trip.distance,
-                                eta: trip.eta.formatted,
-                                emergencyType: type,
-                                timestamp: new Date(),
-                                priority: alert.priority
-                            });
-                            notifiedCount++;
-                        }
+                        const request = describeRequest(alert, user);
+                        if (user.socketId) io.to(user.socketId).emit('incoming-alert', request);
+                        // Also when the app seems open: a phone that was just locked still looks connected
+                        push.pushTo(user, {
+                            title: '🆘 SOS alert',
+                            body: `${sender.name} needs help (${type}). ${trip.km === null ? 'Tap for the location.' : `${trip.distance} away.`}`,
+                            alertId
+                        });
+                        notifiedCount++;
 
                         alert.recipients.push({
                             userId: user.id,
@@ -395,6 +432,10 @@ io.on('connection', (socket) => {
                 if (!found) return;
                 alert.location.address = found;
                 notifyHelpers(alert, 'alert-address', { alertId, address: found });
+                if (alert.status !== 'active') return;
+                new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
+                    title: '🆘 SOS alert', body: `${alert.senderName} needs help (${type}). ${found}`, alertId
+                }));
             });
         } catch (error) {
             console.error('Send SOS error:', error);
@@ -446,6 +487,10 @@ io.on('connection', (socket) => {
                     eta: eta.formatted,
                     distance
                 });
+            }
+
+            if (!alreadyResponding) {
+                push.pushTo(sender, { title: '✅ Help is coming', body: `${responder.name} is on the way. ETA: ${eta.formatted}`, alertId });
             }
 
             // Send navigation to responder
@@ -519,6 +564,9 @@ io.on('connection', (socket) => {
             alert.status = 'cancelled';
 
             notifyHelpers(alert, 'alert-cancelled', { alertId });
+            new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
+                title: 'Alert cancelled', body: `${alert.senderName} no longer needs help.`, alertId
+            }));
 
             reply(ack, 'alert-cancelled-confirmed', { success: true, alertId });
             console.log(`❌ Alert ${alertId} cancelled`);

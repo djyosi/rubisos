@@ -19,6 +19,12 @@ function loadSavedResponses() {
     }
 }
 
+// Remembers our answer to an alert, on this device
+function saveResponse(alertId, response) {
+    myResponses.set(alertId, response);
+    localStorage.setItem('rubisos_responses', JSON.stringify(Array.from(myResponses.entries())));
+}
+
 // Load ALL active alerts (not filtered by location)
 async function loadLiveAlerts() {
     showToast('Loading alerts...', '');
@@ -290,8 +296,7 @@ async function respondToIncident(response) {
         showToast('You declined this incident', '');
     }
     
-    myResponses.set(alertId, response);
-    localStorage.setItem('rubisos_responses', JSON.stringify(Array.from(myResponses.entries())));
+    saveResponse(alertId, response);
 }
 
 function changeResponse() {

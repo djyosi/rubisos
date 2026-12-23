@@ -15,3 +15,7 @@ services:
         sync: false
       - key: TWILIO_FROM
         sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false

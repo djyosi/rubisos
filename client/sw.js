@@ -1,0 +1,20 @@
+// Shows push messages while the app is closed. It caches nothing, so the app is always current.
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
+self.addEventListener('push', event => {
+    const { title, body, alertId } = event.data.json();
+    event.waitUntil(self.registration.showNotification(title, {
+        body,
+        tag: alertId, // a later message about the same alert replaces this one
+        renotify: true,
+        requireInteraction: true,
+        icon: '/icons/icon-192.png'
+    }));
+});
+
+self.addEventListener('notificationclick', event => {
+    event.notification.close();
+    event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+        .then(([open]) => (open ? open.focus() : self.clients.openWindow('/'))));
+});

@@ -7,7 +7,11 @@
     <meta name="theme-color" content="#1a1a1a">
     <title>rubiSOS - Emergency Response</title>
     <script src="/socket.io/socket.io.min.js"></script>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/icons/icon-180.png">
+    <meta name="apple-mobile-web-app-title" content="rubiSOS">
     <script src="live-alerts.js"></script>
+    <script src="attention.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         
@@ -705,6 +709,14 @@
             </div>
         </div>
 
+        <div class="stat-card" id="soundHint" style="display: none; margin-top: 15px; border: 2px solid #ff4444;">
+            🔇 Tap anywhere to turn on the alarm sound
+        </div>
+        <div class="stat-card" id="notificationCard" style="display: none; margin-top: 15px;">
+            <p id="notificationCardText" style="font-size: 14px; color: #ccc;"></p>
+            <button class="btn btn-primary" id="enableNotificationsBtn" onclick="enableNotifications()" style="margin: 12px 0 0;">🔔 Turn on notifications</button>
+        </div>
+
         <div class="sos-container">
             <p style="color: #888; margin-bottom: 20px;">Tap button in case of emergency</p>
             <button class="sos-button" id="sosBtn">SOS</button>
@@ -1064,7 +1076,7 @@
                 </div>
                 <div class="detail-row">
                     <span class="detail-label">Location:</span>
-                    <span class="detail-value" id="alertLocation">--</span>
+                    <span class="detail-value" id="alertLocation" style="text-align: right; padding-left: 12px;">--</span>
                 </div>
             </div>
 
@@ -1141,14 +1153,16 @@
             
             if (savedUser && authToken) {
                 currentUser = JSON.parse(savedUser);
-                connectSocket();
-                showScreen('screen-home');
-                updateUserDisplay();
+                openHome();
             } else {
                 // Clear any stale data
                 localStorage.removeItem('rubisos_user');
                 localStorage.removeItem('rubisos_token');
                 showScreen('screen-login');
+                if (sessionStorage.getItem('rubisos_expired')) {
+                    sessionStorage.removeItem('rubisos_expired');
+                    showToast('Your session has ended. Please log in again.', 'error', 6000);
+                }
             }
 
             setupEventListeners();
@@ -1191,6 +1205,7 @@
             // Accept/Decline alert
             document.getElementById('acceptAlertBtn').addEventListener('click', handleAcceptAlert);
             document.getElementById('declineAlertBtn').addEventListener('click', () => {
+                if (incomingAlertData) saveResponse(incomingAlertData.alertId, 'decline');
                 closeModal('incomingAlertModal');
             });
 
@@ -1206,7 +1221,7 @@
             socket = io(API_URL, { auth: { token: localStorage.getItem('rubisos_token') } });
 
             socket.on('connect_error', (error) => {
-                if (error.message === 'unauthorized') endLocalSession('Your session has ended. Please log in again.');
+                if (error.message === 'unauthorized') endExpiredSession();
             });
 
             socket.on('connect', () => {
@@ -1229,27 +1244,16 @@
                     if (data.activeAlert && data.activeAlert.alertId !== currentAlertId) {
                         showActiveAlert(data.activeAlert);
                     }
+                    // An alert that arrived while the app was closed
+                    const isOpen = document.getElementById('incomingAlertModal').classList.contains('active');
+                    if (data.pendingAlert && !isOpen && !myResponses.has(data.pendingAlert.alertId)) {
+                        receiveAlert(data.pendingAlert);
+                    }
                 }
             });
 
             // Incoming alert
-            socket.on('incoming-alert', (data) => {
-                incomingAlertData = data;
-                showIncomingAlert(data);
-                
-                // Add to notifications
-                addNotification({
-                    type: 'alert',
-                    title: '🆘 SOS Alert!',
-                    message: `${data.senderName} needs help with ${data.emergencyType}`,
-                    data: data,
-                    timestamp: new Date()
-                });
-                
-                // Update badge
-                updateBadge('liveAlertBadge');
-                updateBadge('notificationBadge');
-            });
+            socket.on('incoming-alert', receiveAlert);
 
             // Help is coming
             socket.on('help-coming', (data) => {
@@ -1312,6 +1316,16 @@
             }, 30000); // Every 30 seconds
         }
 
+        // The phone may have dropped the connection while locked: reconnect at once, not after a timeout
+        let hiddenAt = 0;
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                hiddenAt = Date.now();
+            } else if (socket && currentUser && Date.now() - hiddenAt > 5000) {
+                socket.disconnect().connect();
+            }
+        });
+
         // Sends an event and resolves with the server's reply, or null if none arrives in time
         async function request(event, data) {
             try {
@@ -1340,7 +1354,7 @@
                 body: body && JSON.stringify(body)
             });
             const data = await response.json();
-            if (response.status === 401 && token) endLocalSession('Your session has ended. Please log in again.');
+            if (response.status === 401 && token) endExpiredSession();
             return data;
         }
 
@@ -1401,9 +1415,14 @@
         function enterApp(user) {
             currentUser = user;
             localStorage.setItem('rubisos_user', JSON.stringify(user));
+            openHome();
+        }
+
+        function openHome() {
             connectSocket();
             showScreen('screen-home');
             updateUserDisplay();
+            subscribeToPush().catch(error => console.error('Push subscription failed:', error));
         }
 
         // Handle registration
@@ -1634,6 +1653,23 @@
             }
         }
 
+        // A new request for help
+        function receiveAlert(data) {
+            incomingAlertData = data;
+            showIncomingAlert(data);
+            startAlarm();
+
+            addNotification({
+                type: 'alert',
+                title: '🆘 SOS Alert!',
+                message: `${data.senderName} needs help with ${data.emergencyType}`,
+                data: data,
+                timestamp: new Date()
+            });
+            updateBadge('liveAlertBadge');
+            updateBadge('notificationBadge');
+        }
+
         // Show incoming alert modal
         function showIncomingAlert(data) {
             document.getElementById('alertSender').textContent = data.senderName;
@@ -1645,9 +1681,6 @@
                 `https://www.google.com/maps/search/?api=1&query=${data.location.lat},${data.location.lng}`;
 
             document.getElementById('incomingAlertModal').classList.add('active');
-
-            // Play alert sound
-            playAlertSound();
         }
 
         // Show navigation modal
@@ -1768,6 +1801,13 @@
             showPhoneStep();
             showScreen('screen-login');
             showToast(message);
+        }
+
+        // The server no longer knows this login. Reloading also picks up a new version of the app.
+        function endExpiredSession() {
+            endLocalSession('');
+            sessionStorage.setItem('rubisos_expired', '1');
+            location.reload();
         }
 
         // Load profile data
@@ -2023,6 +2063,7 @@
         }
 
         function closeModal(modalId) {
+            if (modalId === 'incomingAlertModal') stopAlarm();
             document.getElementById(modalId).classList.remove('active');
         }
 
@@ -2038,6 +2079,8 @@
         }
 
         function updateUserDisplay() {
+            updateSoundHint();
+            updateNotificationCard();
             if (currentUser) {
                 document.getElementById('userNameDisplay').textContent = `Welcome, ${currentUser.name}`;
             }
@@ -2068,37 +2111,6 @@
                     { enableHighAccuracy: true, timeout: 10000 }
                 );
             });
-        }
-
-        // Play alert sound
-        function playAlertSound() {
-            // Create audio context for SOS sound
-            try {
-                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                const oscillator = audioContext.createOscillator();
-                const gainNode = audioContext.createGain();
-
-                oscillator.connect(gainNode);
-                gainNode.connect(audioContext.destination);
-
-                oscillator.frequency.value = 800;
-                gainNode.gain.value = 0.5;
-
-                oscillator.start();
-
-                // SOS pattern: ... --- ... (3 short, 3 long, 3 short)
-                const now = audioContext.currentTime;
-                gainNode.gain.setValueAtTime(0.5, now);
-                gainNode.gain.setValueAtTime(0, now + 0.1);
-                gainNode.gain.setValueAtTime(0.5, now + 0.2);
-                gainNode.gain.setValueAtTime(0, now + 0.3);
-                gainNode.gain.setValueAtTime(0.5, now + 0.4);
-                gainNode.gain.setValueAtTime(0, now + 0.5);
-
-                oscillator.stop(now + 0.6);
-            } catch (e) {
-                console.log('Audio not supported');
-            }
         }
     </script>
 </body>

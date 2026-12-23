@@ -25,6 +25,11 @@ after(async () => {
 afterEach(async () => {
     await Promise.all(contexts.map(c => c.close()));
     contexts = [];
+    // The next test counts who is online, so wait until the server has seen everyone leave
+    for (let i = 0; i < 40; i++) {
+        if ((await server.request('GET', '/api/health')).data.onlineUsers === 0) break;
+        await new Promise(r => setTimeout(r, 50));
+    }
     const errors = pageErrors;
     pageErrors = [];
     assert.deepEqual(errors, [], 'no uncaught errors in the page');
@@ -238,6 +243,7 @@ test('a helper who has arrived is not shown as having declined', async () => {
     await helper.evaluate(() => navigateTo('live-alerts'));
     const card = helper.locator('#liveAlertsList .stat-card', { hasText: 'Olga' });
     await card.click();
+    await helper.click('#incidentDeclined .btn-secondary'); // changed their mind
     await helper.click('#incidentResponseButtons .btn-success');
     await helper.locator('#navigationModal.active').waitFor();
     await helper.click('#navigationModal .btn-secondary');
