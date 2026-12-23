@@ -1008,12 +1008,6 @@
         </div>
 
         <div class="form-group">
-            <label>Alert Radius (km)</label>
-            <input type="range" id="settingsRadius" min="1" max="50" value="10" style="width: 100%;" oninput="document.getElementById('radiusValue').textContent = this.value + ' km'">
-            <p style="color: #888; text-align: center; margin-top: 10px;" id="radiusValue">10 km</p>
-        </div>
-
-        <div class="form-group">
             <label>Alert Types I Can Receive</label>
             <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px;">
                 <label style="display: flex; align-items: center; gap: 5px; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
@@ -1293,6 +1287,16 @@
                 if (listed) {
                     listed.location.address = address;
                     renderLiveAlerts();
+                }
+            });
+
+            // Nobody close by answered, so people further away were asked too
+            socket.on('alert-widened', ({ alertId, helpersNotified: count }) => {
+                if (alertId !== currentAlertId) return;
+                if (count === 0) {
+                    showToast('Nobody has answered yet, and no other helpers are nearby. Call emergency services.', 'error', 10000);
+                } else {
+                    showToast(`Nobody has answered yet: ${count} more helper${count === 1 ? '' : 's'} alerted further away`, '', 6000);
                 }
             });
 
@@ -1887,7 +1891,7 @@
             if (!currentUser || !currentLocation) return;
             
             try {
-                const data = await api(`/api/users/nearby?lat=${currentLocation.lat}&lng=${currentLocation.lng}&radius=10`);
+                const data = await api(`/api/users/nearby?lat=${currentLocation.lat}&lng=${currentLocation.lng}&radius=3`);
                 
                 document.getElementById('nearbyOnline').textContent = data.count || 0;
                 
@@ -1916,8 +1920,6 @@
         // Load settings
         function loadSettings() {
             if (!currentUser) return;
-            document.getElementById('settingsRadius').value = currentUser.alertRadius || 10;
-            document.getElementById('radiusValue').textContent = (currentUser.alertRadius || 10) + ' km';
             document.getElementById('settingsPush').checked = currentUser.pushEnabled !== false;
             document.getElementById('settingsAvailable').checked = currentUser.canReceiveAlerts !== false;
         }
@@ -1927,7 +1929,6 @@
             if (!currentUser) return;
 
             const settings = {
-                alertRadius: parseInt(document.getElementById('settingsRadius').value),
                 pushEnabled: document.getElementById('settingsPush').checked,
                 canReceiveAlerts: document.getElementById('settingsAvailable').checked,
                 alertTypes: Array.from(document.querySelectorAll('.alert-type-checkbox:checked')).map(cb => cb.value)

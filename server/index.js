@@ -74,13 +74,64 @@ function describeUser(user) {
     };
 }
 
-// Alerts are visible to the sender, to everyone alerted, and to users within their own radius
+// An SOS goes to people within NEAR_KM first, and up to WIDE_KM if nobody says they are coming
+const NEAR_KM = 1;
+const WIDE_KM = 3;
+const WIDEN_AFTER_MS = (Number(process.env.WIDEN_AFTER_SECONDS) || 60) * 1000;
+
+// Alerts everyone within this distance who was not alerted before. Returns how many that was.
+function alertHelpers(alert, radiusKm) {
+    alert.radiusKm = radiusKm;
+    const before = alert.recipients.length;
+
+    inMemoryUsers.forEach((user, phone) => {
+        const reachable = user.isOnline || push.canPush(user);
+        const alreadyAlerted = alert.recipients.some(r => r.phone === phone);
+        if (phone === alert.senderPhone || alreadyAlerted || !reachable || user.canReceiveAlerts === false) return;
+
+        // Helpers whose location is unknown may be close, so they are included in the wider group
+        const { km, distance } = GeoService.describeTrip(user.currentLocation, alert.location);
+        if (km === null ? radiusKm < WIDE_KM : km > radiusKm) return;
+
+        if (user.socketId) io.to(user.socketId).emit('incoming-alert', describeRequest(alert, user));
+        // Also when the app seems open: a phone that was just locked still looks connected
+        push.pushTo(user, {
+            title: '🆘 SOS alert',
+            body: [
+                `${alert.senderName} needs help (${alert.type}).`,
+                km === null ? 'Tap for the location.' : `${distance} away.`,
+                alert.streetAddress
+            ].filter(Boolean).join(' '),
+            alertId: alert.alertId
+        });
+        alert.recipients.push({
+            userId: user.id,
+            phone,
+            notifiedAt: new Date(),
+            notificationMethod: user.socketId ? 'socket' : 'push'
+        });
+    });
+
+    alert.totalNotified = alert.recipients.length;
+    return alert.recipients.length - before;
+}
+
+// Nobody close by is coming: ask people further away
+function widenAlert(alert) {
+    if (alert.status !== 'active' || alert.responders.length > 0) return;
+    const helpersNotified = alertHelpers(alert, WIDE_KM);
+    console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
+    const sender = inMemoryUsers.get(alert.senderPhone);
+    if (sender?.socketId) io.to(sender.socketId).emit('alert-widened', { alertId: alert.alertId, helpersNotified });
+}
+
+// Alerts are visible to the sender, to everyone alerted, and to users within the distance it has reached
 function canSeeAlert(alert, user) {
     if (!user) return false;
     const involved = [...alert.recipients, ...alert.responders].some(p => p.phone === user.phone);
     if (alert.senderPhone === user.phone || involved) return true;
     const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
-    return km !== null && km <= user.alertRadius;
+    return km !== null && km <= alert.radiusKm;
 }
 
 // Sends an event to everyone who was alerted, not only those who answered
@@ -213,7 +264,6 @@ app.post('/api/users/register', (req, res) => {
         bloodType: cleanText(bloodType, 3),
         isOnline: false,
         canReceiveAlerts: true,
-        alertRadius: 10,
         alertsSent: 0,
         alertsResponded: 0,
         createdAt: new Date()
@@ -302,7 +352,7 @@ io.on('connection', (socket) => {
                             location.lat, location.lng,
                             u.currentLocation.lat, u.currentLocation.lng
                         );
-                        if (dist <= (user.alertRadius || 10)) nearbyCount++;
+                        if (dist <= WIDE_KM) nearbyCount++;
                     }
                 });
             }
@@ -387,36 +437,13 @@ io.on('connection', (socket) => {
             inMemoryAlerts.set(alertId, alert);
             console.log(`🚨 SOS Alert created: ${alertId}`);
 
-            // Notify nearby users who have the app open, or who receive push messages
-            let notifiedCount = 0;
-            inMemoryUsers.forEach((user, phone) => {
-                if (phone !== sender.phone && (user.isOnline || push.canPush(user)) && user.canReceiveAlerts !== false) {
-                    const trip = GeoService.describeTrip(user.currentLocation, location);
-                    const radius = user.alertRadius || sender.alertRadius || 50; // 50km default for testing
-                    
-                    // Helpers whose location is unknown are alerted too: they may be close
-                    if (trip.km === null || trip.km <= radius) {
-                        const request = describeRequest(alert, user);
-                        if (user.socketId) io.to(user.socketId).emit('incoming-alert', request);
-                        // Also when the app seems open: a phone that was just locked still looks connected
-                        push.pushTo(user, {
-                            title: '🆘 SOS alert',
-                            body: `${sender.name} needs help (${type}). ${trip.km === null ? 'Tap for the location.' : `${trip.distance} away.`}`,
-                            alertId
-                        });
-                        notifiedCount++;
-
-                        alert.recipients.push({
-                            userId: user.id,
-                            phone: phone,
-                            notifiedAt: new Date(),
-                            notificationMethod: user.socketId ? 'socket' : 'push'
-                        });
-                    }
-                }
-            });
-
-            alert.totalNotified = notifiedCount;
+            alertHelpers(alert, NEAR_KM);
+            if (alert.recipients.length === 0) {
+                alertHelpers(alert, WIDE_KM); // nobody close by, so there is nobody to wait for
+            } else {
+                setTimeout(widenAlert, WIDEN_AFTER_MS, alert).unref();
+            }
+            const notifiedCount = alert.recipients.length;
             sender.alertsSent = (sender.alertsSent || 0) + 1;
             
             console.log(`🚨 SOS ${alertId} notified ${notifiedCount} nearby users`);
@@ -431,6 +458,7 @@ io.on('connection', (socket) => {
             findAddress(location).then(found => {
                 if (!found) return;
                 alert.location.address = found;
+                alert.streetAddress = found;
                 notifyHelpers(alert, 'alert-address', { alertId, address: found });
                 if (alert.status !== 'active') return;
                 new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {

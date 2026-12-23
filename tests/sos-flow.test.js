@@ -167,7 +167,7 @@ test('the sender can still cancel after reloading the page', async () => {
 
 test('another alert being cancelled does not close your navigation', async () => {
     const [first, second, helper] = await Promise.all(
-        [login('First'), login('Second'), login('Helper', NEARBY)]);
+        [login('First'), login('Second'), login('Helper', { latitude: 32.085, longitude: 34.78 })]);
     await sendSOS(first);
     await helper.locator('#alertSender', { hasText: 'First' }).waitFor();
     await helper.click('#acceptAlertBtn');
@@ -205,11 +205,11 @@ test('a helper without GPS is alerted, with the distance shown as unknown', asyn
 test('Live Alerts lists an emergency and responding shows the real ETA', async () => {
     const sender = await login('Judy');
     await sendSOS(sender);
-    const helper = await login('Ken', { latitude: 32.16, longitude: 34.78 }); // ~9 km = 18 min
+    const helper = await login('Ken', { latitude: 32.105, longitude: 34.78 }); // ~2.8 km = 6 min
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Judy' }).click();
     await helper.click('#incidentResponseButtons .btn-success');
-    await helper.locator('#myResponseETA', { hasText: 'ETA: 18 min' }).waitFor();
+    await helper.locator('#myResponseETA', { hasText: 'ETA: 6 min' }).waitFor();
     await sender.locator('#respondersList', { hasText: 'Ken' }).waitFor();
 });
 

@@ -107,3 +107,14 @@ npm test
 ---
 
 *Started: February 10, 2026*
+
+---
+
+## 📏 Who receives an SOS
+
+1. People within 1 km are alerted first.
+2. If nobody says they are coming within a minute, it goes to people within 3 km.
+   With nobody within 1 km, this happens immediately.
+
+People whose location is unknown are included in the second step. The distances and the
+delay are set at the top of the alert code in `server/index.js`.
