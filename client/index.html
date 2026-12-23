@@ -1068,6 +1068,8 @@
                 </div>
             </div>
 
+            <a class="btn btn-secondary" id="alertMapLink" target="_blank" rel="noopener"
+               style="display: block; text-align: center; text-decoration: none;">🗺️ See on map</a>
             <button class="btn btn-success" id="acceptAlertBtn">✅ I'm Coming!</button>
             <button class="btn btn-secondary" id="declineAlertBtn">❌ Can't Help</button>
         </div>
@@ -1085,6 +1087,8 @@
                 Distance: <strong id="navDistance">--</strong> | 
                 ETA: <strong id="navETA">--</strong>
             </p>
+
+            <p style="text-align: center; margin-bottom: 20px;" id="navAddress"></p>
 
             <div class="nav-links">
                 <a href="#" class="nav-link" id="wazeLink" target="_blank">
@@ -1270,6 +1274,22 @@
             // Responder arrived
             socket.on('responder-arrived', (data) => {
                 showToast(`${data.responderName} has arrived!`, 'success');
+            });
+
+            // The street address of an alert, found after it was sent
+            socket.on('alert-address', ({ alertId, address }) => {
+                if (incomingAlertData && incomingAlertData.alertId === alertId) {
+                    incomingAlertData.address = address; // shared with the saved notification
+                    document.getElementById('alertLocation').textContent = address;
+                }
+                if (respondingAlertId === alertId) {
+                    document.getElementById('navAddress').textContent = address;
+                }
+                const listed = activeLiveAlerts.find(a => a.alertId === alertId);
+                if (listed) {
+                    listed.location.address = address;
+                    renderLiveAlerts();
+                }
             });
 
             // Alert cancelled
@@ -1537,7 +1557,6 @@
             const result = registered && await request('send-sos', {
                 type: selectedAlertType,
                 location: currentLocation,
-                address: await getAddressFromCoords(currentLocation.lat, currentLocation.lng),
                 description: document.getElementById('alertDescription').value
             });
 
@@ -1622,6 +1641,8 @@
             document.getElementById('alertDistance').textContent = data.distance;
             document.getElementById('alertETA').textContent = data.eta;
             document.getElementById('alertLocation').textContent = data.address;
+            document.getElementById('alertMapLink').href =
+                `https://www.google.com/maps/search/?api=1&query=${data.location.lat},${data.location.lng}`;
 
             document.getElementById('incomingAlertModal').classList.add('active');
 
@@ -1632,6 +1653,7 @@
         // Show navigation modal
         function showNavigation(data) {
             respondingAlertId = data.alertId;
+            document.getElementById('navAddress').textContent = data.destination.address;
             document.getElementById('navDistance').textContent = data.distance;
             document.getElementById('navETA').textContent = data.eta.formatted;
 
@@ -2046,12 +2068,6 @@
                     { enableHighAccuracy: true, timeout: 10000 }
                 );
             });
-        }
-
-        // Get address from coordinates (placeholder)
-        async function getAddressFromCoords(lat, lng) {
-            // In production, use reverse geocoding
-            return 'Current Location';
         }
 
         // Play alert sound

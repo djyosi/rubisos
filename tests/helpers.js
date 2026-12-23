@@ -24,6 +24,7 @@ async function startServer(env = {}) {
             PORT: port,
             MONGODB_URI: 'mongodb://127.0.0.1:1/none',
             AUTH_CODES_PER_IP: 1000, // every test user shares one address
+            GEOCODER_URL: 'http://127.0.0.1:1', // tests never call the real map service
             ...env
         },
         stdio: ['ignore', 'pipe', 'inherit']

@@ -10,6 +10,7 @@ const { v4: uuidv4 } = require('uuid');
 const connectDB = require('./services/database');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
+const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone } = require('./services/auth');
 
 // Routes
@@ -79,6 +80,15 @@ function canSeeAlert(alert, user) {
     if (alert.senderPhone === user.phone || involved) return true;
     const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
     return km !== null && km <= user.alertRadius;
+}
+
+// Sends an event to everyone who was alerted, not only those who answered
+function notifyHelpers(alert, event, payload) {
+    const phones = new Set([...alert.recipients, ...alert.responders].map(p => p.phone));
+    phones.forEach(phone => {
+        const helper = inMemoryUsers.get(phone);
+        if (helper?.socketId) io.to(helper.socketId).emit(event, payload);
+    });
 }
 
 // Phone numbers are shared only between the sender and the people responding
@@ -306,7 +316,8 @@ io.on('connection', (socket) => {
             }
 
             const type = ALERT_TYPES.includes(data.type) ? data.type : 'other';
-            const address = cleanText(data.address, 200) || 'Unknown location';
+            // The street address follows once it is found: an SOS never waits for it
+            const address = `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`;
             const alertId = uuidv4();
             const alert = {
                 alertId,
@@ -378,6 +389,12 @@ io.on('connection', (socket) => {
                 alertId,
                 helpersNotified: notifiedCount,
                 onlineNotified: notifiedCount
+            });
+
+            findAddress(location).then(found => {
+                if (!found) return;
+                alert.location.address = found;
+                notifyHelpers(alert, 'alert-address', { alertId, address: found });
             });
         } catch (error) {
             console.error('Send SOS error:', error);
@@ -501,14 +518,7 @@ io.on('connection', (socket) => {
 
             alert.status = 'cancelled';
 
-            // Everyone who was alerted, not only those who answered
-            const involved = new Set([...alert.recipients, ...alert.responders].map(p => p.phone));
-            involved.forEach(phone => {
-                const helper = inMemoryUsers.get(phone);
-                if (helper?.socketId) {
-                    io.to(helper.socketId).emit('alert-cancelled', { alertId });
-                }
-            });
+            notifyHelpers(alert, 'alert-cancelled', { alertId });
 
             reply(ack, 'alert-cancelled-confirmed', { success: true, alertId });
             console.log(`❌ Alert ${alertId} cancelled`);
