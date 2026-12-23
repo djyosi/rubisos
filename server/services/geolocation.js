@@ -43,6 +43,15 @@ class GeoService {
         return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
     }
 
+    // Distance and ETA for display. "Unknown" when the traveller shares no location.
+    static describeTrip(from, to) {
+        if (from?.lat == null || from?.lng == null) {
+            return { km: null, distance: 'Unknown', eta: { minutes: null, formatted: 'Unknown' } };
+        }
+        const km = this.calculateDistance(from.lat, from.lng, to.lat, to.lng);
+        return { km, distance: `${km.toFixed(1)} km`, eta: this.calculateETA(km) };
+    }
+
     // Generate navigation URLs
     static getNavigationUrls(lat, lng, address = '') {
         const encodedAddress = encodeURIComponent(address);

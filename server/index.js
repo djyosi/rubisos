@@ -174,18 +174,25 @@ app.use('/api/alerts', alertRoutes);
 // ============ SOCKET.IO ============
 
 io.on('connection', (socket) => {
+    // Answers the client's request: always through the acknowledgement when it asked
+    // for one, and through the named event for clients that listen for that instead.
+    const reply = (ack, event, payload) => {
+        socket.emit(event, payload);
+        if (typeof ack === 'function') ack(payload);
+    };
+
     console.log('🔌 User connected:', socket.id);
 
     // Register user with socket
-    socket.on('register', (data) => {
+    socket.on('register', (data, ack) => {
         try {
             const { phone, location } = data;
             const user = inMemoryUsers.get(phone);
             
             if (!user) {
-                socket.emit('registered', { 
-                    success: false, 
-                    error: 'User not found. Please register first.' 
+                reply(ack, 'registered', {
+                    success: false,
+                    error: 'User not found. Please register first.'
                 });
                 return;
             }
@@ -215,14 +222,26 @@ io.on('connection', (socket) => {
                 });
             }
             
-            socket.emit('registered', { 
-                success: true, 
+            // Lets the sender pick their alert back up (and cancel it) after a reload
+            const ownAlert = Array.from(inMemoryAlerts.values())
+                .filter(a => a.status === 'active' && a.senderPhone === phone)
+                .pop();
+
+            reply(ack, 'registered', {
+                success: true,
                 userId: user.id,
-                nearbyCount 
+                nearbyCount,
+                activeAlert: ownAlert ? {
+                    alertId: ownAlert.alertId,
+                    responders: ownAlert.responders.map(r => ({
+                        responderName: r.name,
+                        eta: r.eta == null ? 'Unknown' : GeoService.formatDuration(r.eta)
+                    }))
+                } : null
             });
         } catch (error) {
             console.error('Registration error:', error);
-            socket.emit('registered', { success: false, error: error.message });
+            reply(ack, 'registered', { success: false, error: error.message });
         }
     });
 
@@ -238,16 +257,16 @@ io.on('connection', (socket) => {
     });
 
     // Send SOS alert
-    socket.on('send-sos', (data) => {
+    socket.on('send-sos', (data, ack) => {
         try {
             if (!socket.userPhone) {
-                socket.emit('alert-error', { error: 'Not registered' });
+                reply(ack, 'alert-error', { success: false, error: 'Not registered' });
                 return;
             }
 
             const sender = inMemoryUsers.get(socket.userPhone);
             if (!sender) {
-                socket.emit('alert-error', { error: 'Sender not found' });
+                reply(ack, 'alert-error', { success: false, error: 'Sender not found' });
                 return;
             }
 
@@ -281,17 +300,11 @@ io.on('connection', (socket) => {
             let notifiedCount = 0;
             inMemoryUsers.forEach((user, phone) => {
                 if (phone !== sender.phone && user.isOnline && user.canReceiveAlerts !== false) {
-                    const distance = GeoService.calculateDistance(
-                        data.location.lat, data.location.lng,
-                        user.currentLocation?.lat || data.location.lat, 
-                        user.currentLocation?.lng || data.location.lng
-                    );
-                    
+                    const trip = GeoService.describeTrip(user.currentLocation, data.location);
                     const radius = user.alertRadius || sender.alertRadius || 50; // 50km default for testing
                     
-                    if (distance <= radius) {
-                        const eta = GeoService.calculateETA(distance);
-
+                    // Helpers whose location is unknown are alerted too: they may be close
+                    if (trip.km === null || trip.km <= radius) {
                         if (user.socketId) {
                             io.to(user.socketId).emit('incoming-alert', {
                                 alertId,
@@ -300,8 +313,8 @@ io.on('connection', (socket) => {
                                 senderPhone: sender.phone,
                                 location: data.location,
                                 address: data.address || 'Unknown location',
-                                distance: distance.toFixed(1),
-                                eta: eta.formatted,
+                                distance: trip.distance,
+                                eta: trip.eta.formatted,
                                 emergencyType: data.type || 'emergency',
                                 timestamp: new Date(),
                                 priority: alert.priority
@@ -324,7 +337,7 @@ io.on('connection', (socket) => {
             
             console.log(`🚨 SOS from ${sender.name}! Notified ${notifiedCount} nearby users`);
 
-            socket.emit('alert-sent', {
+            reply(ack, 'alert-sent', {
                 success: true,
                 alertId,
                 helpersNotified: notifiedCount,
@@ -332,49 +345,53 @@ io.on('connection', (socket) => {
             });
         } catch (error) {
             console.error('Send SOS error:', error);
-            socket.emit('alert-error', { error: error.message });
+            reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
 
     // Respond to alert
-    socket.on('respond-to-alert', (data) => {
+    socket.on('respond-to-alert', (data, ack) => {
         try {
             const { alertId } = data;
             const responder = inMemoryUsers.get(socket.userPhone);
             const alert = inMemoryAlerts.get(alertId);
             
             if (!alert || !responder) {
-                socket.emit('response-error', { error: 'Alert or responder not found' });
+                reply(ack, 'response-error', { success: false, error: 'Alert or responder not found' });
                 return;
             }
 
-            const distance = GeoService.calculateDistance(
-                responder.currentLocation?.lat || 0, responder.currentLocation?.lng || 0,
-                alert.location.lat, alert.location.lng
-            );
-            const eta = GeoService.calculateETA(distance);
+            if (alert.status !== 'active') {
+                reply(ack, 'response-error', { success: false, error: 'This alert is no longer active' });
+                return;
+            }
 
-            alert.responders.push({
-                userId: responder.id,
-                name: responder.name,
-                phone: responder.phone,
-                distance: distance,
-                eta: eta.minutes,
-                location: responder.currentLocation,
-                status: 'coming'
-            });
+            const { km, distance, eta } = GeoService.describeTrip(responder.currentLocation, alert.location);
 
-            responder.alertsResponded = (responder.alertsResponded || 0) + 1;
+            // The same alert can be accepted from the pop-up and from Live Alerts
+            const alreadyResponding = alert.responders.some(r => r.phone === responder.phone);
+            if (!alreadyResponding) {
+                alert.responders.push({
+                    userId: responder.id,
+                    name: responder.name,
+                    phone: responder.phone,
+                    distance: km,
+                    eta: eta.minutes,
+                    location: responder.currentLocation,
+                    status: 'coming'
+                });
+                responder.alertsResponded = (responder.alertsResponded || 0) + 1;
+            }
 
             // Notify sender
             const sender = inMemoryUsers.get(alert.senderPhone);
-            if (sender && sender.socketId) {
+            if (!alreadyResponding && sender && sender.socketId) {
                 io.to(sender.socketId).emit('help-coming', {
                     alertId,
                     responderName: responder.name,
                     responderPhone: responder.phone,
                     eta: eta.formatted,
-                    distance: distance.toFixed(1)
+                    distance
                 });
             }
 
@@ -385,18 +402,19 @@ io.on('connection', (socket) => {
                 alert.location.address
             );
 
-            socket.emit('navigation-data', {
+            reply(ack, 'navigation-data', {
+                success: true,
                 alertId,
                 destination: alert.location,
                 eta,
-                distance: distance.toFixed(1),
+                distance,
                 ...navUrls
             });
 
             console.log(`🚗 ${responder.name} is responding to alert ${alertId}`);
         } catch (error) {
             console.error('Respond error:', error);
-            socket.emit('response-error', { error: error.message });
+            reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
 
@@ -434,27 +452,33 @@ io.on('connection', (socket) => {
     });
 
     // Cancel alert
-    socket.on('cancel-alert', (data) => {
+    socket.on('cancel-alert', (data, ack) => {
         try {
             const { alertId } = data;
             const user = inMemoryUsers.get(socket.userPhone);
             const alert = inMemoryAlerts.get(alertId);
 
-            if (!alert || alert.senderPhone !== socket.userPhone) return;
+            if (!alert || alert.senderPhone !== socket.userPhone) {
+                reply(ack, 'alert-error', { success: false, error: 'Alert not found' });
+                return;
+            }
 
             alert.status = 'cancelled';
 
-            alert.responders.forEach(responder => {
-                const responderUser = inMemoryUsers.get(responder.phone);
-                if (responderUser?.socketId) {
-                    io.to(responderUser.socketId).emit('alert-cancelled', { alertId });
+            // Everyone who was alerted, not only those who answered
+            const involved = new Set([...alert.recipients, ...alert.responders].map(p => p.phone));
+            involved.forEach(phone => {
+                const helper = inMemoryUsers.get(phone);
+                if (helper?.socketId) {
+                    io.to(helper.socketId).emit('alert-cancelled', { alertId });
                 }
             });
 
-            socket.emit('alert-cancelled-confirmed', { alertId });
+            reply(ack, 'alert-cancelled-confirmed', { success: true, alertId });
             console.log(`❌ Alert ${alertId} cancelled by ${user?.name}`);
         } catch (error) {
             console.error('Cancel alert error:', error);
+            reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
 
@@ -464,12 +488,13 @@ io.on('connection', (socket) => {
         
         if (socket.userPhone) {
             const user = inMemoryUsers.get(socket.userPhone);
-            if (user) {
+            // Ignore an old connection closing after the user has already reconnected
+            if (user && user.socketId === socket.id) {
                 user.isOnline = false;
                 user.socketId = null;
                 user.lastActive = new Date();
+                activeSockets.delete(socket.userId);
             }
-            activeSockets.delete(socket.userId);
         }
     });
 });

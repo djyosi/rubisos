@@ -1,5 +1,11 @@
 {
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
   "dependencies": {
     "socket.io-client": "^4.8.3"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
   }
 }

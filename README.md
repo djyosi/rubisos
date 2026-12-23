@@ -21,6 +21,16 @@ One-tap SOS button that instantly:
 
 ---
 
+## 🧪 Tests
+
+```bash
+npm install && npm install --prefix server
+npx playwright install chromium   # first time only
+npm test
+```
+
+---
+
 ## 🎯 MVP Features (Week 1-2)
 
 - [ ] Panic button (one-tap)

@@ -21,6 +21,7 @@ async function loadLiveAlerts() {
         // Get ALL alerts from the system
         const response = await fetch(`${API_URL}/api/alerts/all-active`);
         const data = await response.json();
+        if (!data.success) throw new Error(data.error);
         
         activeLiveAlerts = data.alerts || [];
         
@@ -28,11 +29,6 @@ async function loadLiveAlerts() {
         const activeCount = activeLiveAlerts.filter(a => a.status === 'active').length;
         document.getElementById('liveActiveCount').textContent = activeCount;
         document.getElementById('liveTotalCount').textContent = activeLiveAlerts.length;
-        
-        // Update badge
-        if (activeCount > 0) {
-            updateBadge('liveAlertBadge');
-        }
         
         renderLiveAlerts();
     } catch (error) {
@@ -112,10 +108,10 @@ function renderLiveAlerts() {
                 </div>
                 
                 ${hasResponded ? `
-                    <div style="padding: 8px 12px; background: ${myResponse === 'attending' ? '#44ff4422' : '#ff444422'}; 
+                    <div style="padding: 8px 12px; background: ${myResponse !== 'decline' ? '#44ff4422' : '#ff444422'}; 
                                 border-radius: 8px; margin-top: 10px;">
-                        <span style="color: ${myResponse === 'attending' ? '#44ff44' : '#ff4444'}; font-weight: 600;">
-                            ${myResponse === 'attending' ? '✅ You are attending' : '❌ You declined'}
+                        <span style="color: ${myResponse !== 'decline' ? '#44ff44' : '#ff4444'}; font-weight: 600;">
+                            ${myResponse === 'arrived' ? '📍 You have arrived' : myResponse === 'attending' ? '✅ You are attending' : '❌ You declined'}
                         </span>
                     </div>
                 ` : ''}
@@ -207,7 +203,8 @@ function viewIncidentDetail(alertId) {
     const hasResponded = myResponses.has(alertId);
     if (hasResponded) {
         const response = myResponses.get(alertId);
-        if (response === 'attending') {
+        if (response !== 'decline') {
+            if (response === 'arrived') document.getElementById('myResponseETA').textContent = '📍 You have arrived!';
             document.getElementById('incidentResponseButtons').style.display = 'none';
             document.getElementById('incidentMyResponse').style.display = 'block';
             document.getElementById('incidentDeclined').style.display = 'none';
@@ -251,40 +248,33 @@ function renderIncidentResponders(alert) {
     `).join('');
 }
 
-function respondToIncident(response) {
-    if (!currentIncidentId) return;
+async function respondToIncident(response) {
+    const alertId = currentIncidentId;
+    if (!alertId) return;
     
-    const alert = activeLiveAlerts.find(a => a.alertId === currentIncidentId);
+    const alert = activeLiveAlerts.find(a => a.alertId === alertId);
     if (!alert) return;
     
-    myResponses.set(currentIncidentId, response);
-    
     if (response === 'attending') {
-        const distance = Math.random() * 5 + 1;
-        const eta = Math.round(distance * 3);
-        
-        if (socket) {
-            socket.emit('respond-to-alert', { alertId: currentIncidentId });
-        }
+        const trip = await respondToAlert(alertId);
+        if (!trip) return;
         
         document.getElementById('incidentResponseButtons').style.display = 'none';
         document.getElementById('incidentMyResponse').style.display = 'block';
         document.getElementById('incidentDeclined').style.display = 'none';
-        document.getElementById('myResponseETA').textContent = `ETA: ${eta} minutes`;
+        document.getElementById('myResponseETA').textContent = `ETA: ${trip.eta.formatted}`;
         
         if (!alert.responders) alert.responders = [];
-        alert.responders.push({ name: currentUser?.name || 'You', status: 'coming', eta: eta });
+        alert.responders.push({ name: currentUser?.name || 'You', status: 'coming', eta: trip.eta.minutes });
         renderIncidentResponders(alert);
         alert.responderCount = (alert.responderCount || 0) + 1;
         renderLiveAlerts();
-        
-        showToast('You are now attending this incident!', 'success');
         
         addNotification({
             type: 'response',
             title: '✅ You Are Attending',
             message: `You are responding to ${alert.senderName}'s ${alert.type} emergency`,
-            data: { alertId: currentIncidentId },
+            data: { alertId },
             timestamp: new Date()
         });
     } else {
@@ -294,6 +284,7 @@ function respondToIncident(response) {
         showToast('You declined this incident', '');
     }
     
+    myResponses.set(alertId, response);
     localStorage.setItem('rubisos_responses', JSON.stringify(Array.from(myResponses.entries())));
 }
 
