@@ -1235,9 +1235,8 @@
             socket.on('registered', (data) => {
                 if (data.success) {
                     document.getElementById('nearbyCount').textContent = `${data.nearbyCount} helpers nearby`;
-                    if (data.activeAlert && data.activeAlert.alertId !== currentAlertId) {
-                        showActiveAlert(data.activeAlert);
-                    }
+                    // Also after a break in the connection: people may have answered meanwhile
+                    if (data.activeAlert) showActiveAlert(data.activeAlert);
                     // An alert that arrived while the app was closed
                     const isOpen = document.getElementById('incomingAlertModal').classList.contains('active');
                     if (data.pendingAlert && !isOpen && !myResponses.has(data.pendingAlert.alertId)) {
@@ -1252,8 +1251,8 @@
             // Help is coming
             socket.on('help-coming', (data) => {
                 showToast(`${data.responderName} is coming! ETA: ${data.eta}`, 'success');
-                addResponderToList(data);
-                
+                showResponder(data);
+
                 addNotification({
                     type: 'response',
                     title: '✅ Help Coming',
@@ -1271,7 +1270,17 @@
 
             // Responder arrived
             socket.on('responder-arrived', (data) => {
-                showToast(`${data.responderName} has arrived!`, 'success');
+                showToast(`${data.responderName} has arrived!`, 'success', 6000);
+                showResponder(data);
+
+                addNotification({
+                    type: 'response',
+                    title: '📍 Help Has Arrived',
+                    message: `${data.responderName} has arrived. Phone: ${data.responderPhone}`,
+                    data: data,
+                    timestamp: new Date()
+                });
+                updateBadge('notificationBadge');
             });
 
             // The street address of an alert, found after it was sent
@@ -1612,7 +1621,7 @@
         function showActiveAlert({ alertId, responders }) {
             currentAlertId = alertId;
             document.getElementById('respondersList').innerHTML = '';
-            responders.forEach(addResponderToList);
+            responders.forEach(showResponder);
             document.getElementById('activeAlertSection').style.display = 'block';
         }
 
@@ -1650,13 +1659,19 @@
             showToast('Alert cancelled', 'success');
         }
 
-        // Handle mark arrived
-        function handleMarkArrived() {
-            if (respondingAlertId) {
-                socket.emit('mark-arrived', { alertId: respondingAlertId });
-                closeModal('navigationModal');
-                showToast('Marked as arrived!', 'success');
+        // Tells the person who needs help that we are there. Resolves with true once they will be told.
+        async function markArrived(alertId) {
+            const result = await request('mark-arrived', { alertId });
+            if (!result || !result.success) {
+                showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
+                return false;
             }
+            showToast('Marked as arrived!', 'success');
+            return true;
+        }
+
+        async function handleMarkArrived() {
+            if (respondingAlertId && await markArrived(respondingAlertId)) closeModal('navigationModal');
         }
 
         // A new request for help
@@ -1703,16 +1718,22 @@
             document.getElementById('navigationModal').classList.add('active');
         }
 
-        // Add responder to list
-        function addResponderToList(data) {
+        // Adds someone who is helping to the list, or updates them if they are already on it
+        function showResponder(data) {
             const list = document.getElementById('respondersList');
-            const item = document.createElement('div');
-            item.className = 'responder-item';
+            let item = [...list.children].find(other => other.dataset.phone === data.responderPhone);
+            if (!item) {
+                item = document.createElement('div');
+                item.className = 'responder-item';
+                item.dataset.phone = data.responderPhone;
+                list.appendChild(item);
+            }
             item.innerHTML = `
-                <span class="responder-name">${escapeHtml(data.responderName)}</span>
-                <span class="responder-eta">${escapeHtml(data.eta)}</span>
+                <span class="responder-name">${escapeHtml(data.responderName)}<br>
+                    <a href="tel:${escapeHtml(data.responderPhone)}" style="color: #44ff44; font-size: 14px;">📞 ${escapeHtml(data.responderPhone)}</a>
+                </span>
+                <span class="responder-eta">${data.status === 'arrived' ? '📍 Arrived' : escapeHtml(data.eta)}</span>
             `;
-            list.appendChild(item);
         }
 
         // Helper functions
@@ -2003,7 +2024,7 @@
                             <span style="color: #888; font-size: 12px;">${timeAgo}</span>
                         </div>
                         <p style="color: #ccc; font-size: 14px;">${escapeHtml(n.message)}</p>
-                        ${n.data && n.data.alertId ? `
+                        ${n.type === 'alert' && n.data?.alertId ? `
                             <button class="btn btn-primary" style="margin-top: 10px; font-size: 14px; padding: 10px;" 
                                 onclick="viewAlert('${n.data.alertId}')">
                                 View Alert

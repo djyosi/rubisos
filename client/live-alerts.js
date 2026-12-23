@@ -305,23 +305,19 @@ function changeResponse() {
     document.getElementById('incidentDeclined').style.display = 'none';
 }
 
-function markArrivedAtIncident() {
+async function markArrivedAtIncident() {
     if (!currentIncidentId) return;
     
     const alert = activeLiveAlerts.find(a => a.alertId === currentIncidentId);
     if (!alert) return;
-    
-    myResponses.set(currentIncidentId, 'arrived');
+    if (!await markArrived(alert.alertId)) return;
+
+    saveResponse(alert.alertId, 'arrived');
     document.getElementById('myResponseETA').textContent = '📍 You have arrived!';
-    
+
     const myResponder = alert.responders?.find(r => r.name === (currentUser?.name || 'You'));
     if (myResponder) myResponder.status = 'arrived';
     renderIncidentResponders(alert);
-    
-    showToast('You have arrived at the incident!', 'success');
-    
-    if (socket) socket.emit('mark-arrived', { alertId: currentIncidentId });
-    localStorage.setItem('rubisos_responses', JSON.stringify(Array.from(myResponses.entries())));
 }
 
 // Add to initApp function:

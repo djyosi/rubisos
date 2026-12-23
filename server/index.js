@@ -143,6 +143,16 @@ function notifyHelpers(alert, event, payload) {
     });
 }
 
+// What the sender sees about someone who is helping
+function describeResponder(responder) {
+    return {
+        responderName: responder.name,
+        responderPhone: responder.phone,
+        eta: responder.eta == null ? 'Unknown' : GeoService.formatDuration(responder.eta),
+        status: responder.status
+    };
+}
+
 // What a helper sees when asked to help
 function describeRequest(alert, helper) {
     const trip = GeoService.describeTrip(helper.currentLocation, alert.location);
@@ -371,10 +381,7 @@ io.on('connection', (socket) => {
                 pendingAlert: pendingAlert ? describeRequest(pendingAlert, user) : null,
                 activeAlert: ownAlert ? {
                     alertId: ownAlert.alertId,
-                    responders: ownAlert.responders.map(r => ({
-                        responderName: r.name,
-                        eta: r.eta == null ? 'Unknown' : GeoService.formatDuration(r.eta)
-                    }))
+                    responders: ownAlert.responders.map(describeResponder)
                 } : null
             });
         } catch (error) {
@@ -546,35 +553,37 @@ io.on('connection', (socket) => {
     });
 
     // Mark as arrived
-    socket.on('mark-arrived', (data) => {
+    socket.on('mark-arrived', (data, ack) => {
         try {
             const { alertId } = data || {};
-            const responder = inMemoryUsers.get(socket.userPhone);
             const alert = inMemoryAlerts.get(alertId);
+            const responder = alert?.responders.find(r => r.phone === socket.userPhone);
 
-            if (!alert || !responder) return;
+            if (!responder) {
+                reply(ack, 'response-error', { success: false, error: 'Alert not found' });
+                return;
+            }
 
-            const responderEntry = alert.responders.find(
-                r => r.userId === responder.id || r.phone === responder.phone
-            );
-
-            if (responderEntry) {
-                responderEntry.status = 'arrived';
-                responderEntry.arrivedAt = new Date();
+            if (responder.status !== 'arrived') {
+                responder.status = 'arrived';
+                responder.arrivedAt = new Date();
 
                 const sender = inMemoryUsers.get(alert.senderPhone);
-                if (sender && sender.socketId) {
-                    io.to(sender.socketId).emit('responder-arrived', {
-                        alertId,
-                        responderName: responder.name
-                    });
+                if (sender?.socketId) {
+                    io.to(sender.socketId).emit('responder-arrived', { alertId, ...describeResponder(responder) });
                 }
-
-                socket.emit('arrived-confirmed', { alertId });
-                console.log(`🎉 ${responder.id} arrived at alert ${alertId}`);
+                push.pushTo(sender, {
+                    title: '📍 Help has arrived',
+                    body: `${responder.name} has arrived. Phone: ${responder.phone}`,
+                    alertId
+                });
+                console.log(`🎉 ${responder.userId} arrived at alert ${alertId}`);
             }
+
+            reply(ack, 'arrived-confirmed', { success: true, alertId });
         } catch (error) {
             console.error('Mark arrived error:', error);
+            reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
 

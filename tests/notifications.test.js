@@ -195,3 +195,56 @@ test('refusing notifications still registers, and explains what will be missed',
     const page = await registerAnswering(t, 'denied');
     await page.locator('#notificationCard', { hasText: 'Notifications are blocked' }).waitFor();
 });
+
+test('the sender learns who has arrived, with a number to call, even with the app closed', async t => {
+    const [sender, helper] = await Promise.all([login(t, 'Nia'), login(t, 'Oz')]);
+    const endpoint = 'https://web.push.apple.com/nia';
+    await subscribe(sender.token, endpoint);
+    const helperPhone = await helper.evaluate(() => currentUser.phone);
+    const entry = sender.locator('#respondersList .responder-item', { hasText: 'Oz' });
+    const callLink = entry.locator(`a[href="tel:${helperPhone}"]`);
+    await sendSOS(sender);
+    await helper.click('#acceptAlertBtn');
+    await callLink.waitFor(); // can be called while still on the way
+
+    await helper.click('#markArrivedBtn');
+    await helper.locator('#toast', { hasText: 'Marked as arrived' }).waitFor();
+    const arrival = pushesTo(endpoint).at(-1);
+    assert.match(arrival.title, /arrived/i);
+    assert.ok(arrival.body.includes('Oz') && arrival.body.includes(helperPhone), arrival.body);
+    await entry.filter({ hasText: 'Arrived' }).waitFor();
+    assert.equal(await entry.count(), 1);
+    await sender.evaluate(() => navigateTo('notifications'));
+    await sender.locator('#notificationsList', { hasText: `Oz has arrived. Phone: ${helperPhone}` }).waitFor();
+    assert.equal(await sender.locator('#notificationsList button').count(), 0); // "View Alert" is for helpers
+
+    await sender.reload();
+    await entry.filter({ hasText: 'Arrived' }).waitFor();
+    await callLink.waitFor();
+
+    const sent = pushesTo(endpoint).length;
+    await helper.evaluate(() => markArrived(respondingAlertId)); // tapped twice
+    assert.equal(pushesTo(endpoint).length, sent);
+});
+
+test('a sender whose phone was locked sees the latest responders on returning', async t => {
+    const [sender, helper] = await Promise.all([login(t, 'Pia'), login(t, 'Quin')]);
+    await sendSOS(sender);
+    await helper.locator('#incomingAlertModal.active').waitFor();
+    await sender.evaluate(() => socket.disconnect());
+    await helper.click('#acceptAlertBtn');
+    await helper.locator('#navigationModal.active').waitFor();
+    await sender.evaluate(() => socket.connect());
+    await sender.locator('#respondersList', { hasText: 'Quin' }).waitFor();
+});
+
+test('arriving is not confirmed when the server did not hear it', async t => {
+    const [sender, helper] = await Promise.all([login(t, 'Rae'), login(t, 'Sol')]);
+    await sendSOS(sender);
+    await helper.click('#acceptAlertBtn');
+    await helper.locator('#navigationModal.active').waitFor();
+    await helper.evaluate(() => { request = async () => null; });
+    await helper.click('#markArrivedBtn');
+    await helper.locator('#toast', { hasText: 'Please try again' }).waitFor();
+    await helper.locator('#navigationModal.active').waitFor();
+});
