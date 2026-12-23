@@ -205,6 +205,8 @@
         }
         .alert-modal.active { display: flex; }
         .alert-content {
+            max-height: 100%;
+            overflow-y: auto;
             background: #1a1a2e;
             border-radius: 20px;
             padding: 30px;
@@ -709,6 +711,7 @@
             </div>
         </div>
 
+        <button class="btn btn-success" id="tripCard" onclick="openJourney()" style="display: none; margin-top: 15px;"></button>
         <div class="stat-card" id="soundHint" style="display: none; margin-top: 15px; border: 2px solid #ff4444;">
             🔇 Tap anywhere to turn on the alarm sound
         </div>
@@ -1090,8 +1093,9 @@
     <div class="alert-modal" id="navigationModal">
         <div class="alert-content">
             <div class="alert-header">
-                <div class="alert-icon">🚗</div>
-                <h2>Navigation</h2>
+                <div class="alert-icon" style="font-size: 32px;">🚗</div>
+                <h2 id="navSender">Navigation</h2>
+                <p id="navType" style="color: #ff4444; font-weight: 600; margin-top: 5px;"></p>
             </div>
 
             <p style="text-align: center; margin-bottom: 20px;">
@@ -1100,6 +1104,7 @@
             </p>
 
             <p style="text-align: center; margin-bottom: 20px;" id="navAddress"></p>
+            <a class="btn btn-secondary" id="navCallLink" style="display: block; text-align: center; text-decoration: none;"></a>
 
             <div class="nav-links">
                 <a href="#" class="nav-link" id="wazeLink" target="_blank">
@@ -1133,7 +1138,8 @@
         let selectedAlertType = null;
         let currentAlertId = null;
         let incomingAlertData = null;
-        let respondingAlertId = null; // Alert we are navigating to
+        let journey = null; // Whom we are on our way to, as the server describes it
+        let respondingAlertId = null; // The alert of that journey
         const REPLY_TIMEOUT = 8000; // ms to wait for the server to confirm
         let notifications = []; // Store notifications
         let activeLiveAlerts = []; // Store live alerts
@@ -1243,6 +1249,7 @@
                     document.getElementById('nearbyCount').textContent = `${data.nearbyCount} helpers nearby`;
                     // Also after a break in the connection: people may have answered meanwhile
                     if (data.activeAlert) showActiveAlert(data.activeAlert);
+                    setJourney(data.journey);
                     // An alert that arrived while the app was closed
                     const isOpen = document.getElementById('incomingAlertModal').classList.contains('active');
                     if (data.pendingAlert && !isOpen && !myResponses.has(data.pendingAlert.alertId)) {
@@ -1307,6 +1314,7 @@
                     document.getElementById('alertLocation').textContent = address;
                 }
                 if (respondingAlertId === alertId) {
+                    journey.destination.address = address;
                     document.getElementById('navAddress').textContent = address;
                 }
                 const listed = activeLiveAlerts.find(a => a.alertId === alertId);
@@ -1332,8 +1340,7 @@
                     closeModal('incomingAlertModal');
                 }
                 if (respondingAlertId === alertId) {
-                    respondingAlertId = null;
-                    closeModal('navigationModal');
+                    setJourney(null);
                     showToast('The alert you were responding to was cancelled', 'error');
                 }
             });
@@ -1685,6 +1692,7 @@
                 return false;
             }
             saveResponse(alertId, 'arrived');
+            if (respondingAlertId === alertId) setJourney({ ...journey, status: 'arrived' });
             showToast('Marked as arrived!', 'success');
             return true;
         }
@@ -1699,8 +1707,7 @@
             }
             saveResponse(alertId, 'decline');
             if (respondingAlertId === alertId) {
-                respondingAlertId = null;
-                closeModal('navigationModal');
+                setJourney(null);
             }
             showToast('They have been told you cannot come', 'success');
             return true;
@@ -1740,17 +1747,42 @@
             document.getElementById('incomingAlertModal').classList.add('active');
         }
 
-        // Show navigation modal
+        // Just accepted: show where to go
         function showNavigation(data) {
-            respondingAlertId = data.alertId;
+            setJourney(data);
+            openJourney();
+        }
+
+        // Keeps the card on the home screen and the directions up to date. null: not on our way to anyone.
+        function setJourney(data) {
+            journey = data;
+            respondingAlertId = data ? data.alertId : null;
+            const card = document.getElementById('tripCard');
+            card.style.display = data ? 'block' : 'none';
+            if (!data) {
+                closeModal('navigationModal');
+                return;
+            }
+
+            const hasArrived = data.status === 'arrived';
+            card.textContent = `${hasArrived ? '📍 You are with' : '🚗 You are on your way to'} ${data.senderName}. Tap for details`;
+            document.getElementById('navSender').textContent = `Helping ${data.senderName}`;
+            document.getElementById('navType').textContent = data.emergencyType.toUpperCase();
             document.getElementById('navAddress').textContent = data.destination.address;
             document.getElementById('navDistance').textContent = data.distance;
             document.getElementById('navETA').textContent = data.eta.formatted;
+            document.getElementById('navCallLink').href = `tel:${data.senderPhone}`;
+            document.getElementById('navCallLink').textContent = `📞 Call ${data.senderPhone}`;
 
             document.getElementById('wazeLink').href = data.waze;
             document.getElementById('googleLink').href = data.googleMaps;
             document.getElementById('appleLink').href = data.appleMaps;
 
+            document.getElementById('markArrivedBtn').style.display = hasArrived ? 'none' : 'block';
+            document.getElementById('withdrawBtn').style.display = hasArrived ? 'none' : 'block';
+        }
+
+        function openJourney() {
             document.getElementById('navigationModal').classList.add('active');
         }
 
@@ -1850,7 +1882,7 @@
             currentUser = null;
             currentAlertId = null;
             incomingAlertData = null;
-            respondingAlertId = null;
+            setJourney(null);
             notifications = [];
             activeLiveAlerts = [];
             myResponses.clear();

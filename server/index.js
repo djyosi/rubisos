@@ -169,6 +169,31 @@ function describeRequest(alert, helper) {
     };
 }
 
+// Everything someone on their way needs: whom they are helping, where, and how to get there
+function describeJourney(alert, helper) {
+    const { distance, eta } = GeoService.describeTrip(helper.currentLocation, alert.location);
+    return {
+        alertId: alert.alertId,
+        senderName: alert.senderName,
+        senderPhone: alert.senderPhone,
+        emergencyType: alert.type,
+        status: alert.responders.find(r => r.phone === helper.phone).status,
+        destination: alert.location,
+        eta,
+        distance,
+        ...GeoService.getNavigationUrls(alert.location.lat, alert.location.lng, alert.location.address)
+    };
+}
+
+// The latest alert this user is on their way to
+function findJourney(helper) {
+    const alert = Array.from(inMemoryAlerts.values())
+        .filter(a => a.status === 'active' && a.expiresAt > new Date()
+            && a.responders.some(r => r.phone === helper.phone))
+        .pop();
+    return alert ? describeJourney(alert, helper) : null;
+}
+
 // The latest alert still waiting for this helper's answer
 function findPendingAlert(helper) {
     return Array.from(inMemoryAlerts.values())
@@ -380,6 +405,7 @@ io.on('connection', (socket) => {
                 userId: user.id,
                 nearbyCount,
                 pendingAlert: pendingAlert ? describeRequest(pendingAlert, user) : null,
+                journey: findJourney(user),
                 activeAlert: ownAlert ? {
                     alertId: ownAlert.alertId,
                     responders: ownAlert.responders.map(describeResponder)
@@ -530,22 +556,7 @@ io.on('connection', (socket) => {
                 push.pushTo(sender, { title: '✅ Help is coming', body: `${responder.name} is on the way. ETA: ${eta.formatted}`, alertId });
             }
 
-            // Send navigation to responder
-            const navUrls = GeoService.getNavigationUrls(
-                alert.location.lat, 
-                alert.location.lng, 
-                alert.location.address
-            );
-
-            reply(ack, 'navigation-data', {
-                success: true,
-                alertId,
-                senderPhone: alert.senderPhone,
-                destination: alert.location,
-                eta,
-                distance,
-                ...navUrls
-            });
+            reply(ack, 'navigation-data', { success: true, ...describeJourney(alert, responder) });
 
             console.log(`🚗 ${responder.id} is responding to alert ${alertId}`);
         } catch (error) {
