@@ -75,7 +75,7 @@ See [ROADMAP.md](ROADMAP.md) for what is planned next.
 
 **Backend:**
 - Firebase (auth, database, push notifications)
-- or Node.js + MongoDB
+- or Node.js + PostgreSQL
 
 **Real-time:**
 - WebSockets for live location

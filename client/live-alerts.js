@@ -27,8 +27,6 @@ function saveResponse(alertId, response) {
 
 // Load ALL active alerts (not filtered by location)
 async function loadLiveAlerts() {
-    showToast('Loading alerts...', '');
-    
     try {
         // Get ALL alerts from the system
         const data = await api('/api/alerts/all-active');
@@ -56,6 +54,17 @@ async function loadLiveAlerts() {
 function filterLiveAlerts(filter) {
     currentLiveFilter = filter;
     renderLiveAlerts();
+}
+
+// An alert is over: do not offer it any longer
+function forgetIncident(alertId) {
+    activeLiveAlerts = activeLiveAlerts.filter(a => a.alertId !== alertId);
+    renderLiveAlerts();
+    const isOpen = document.getElementById('screen-incident-detail').classList.contains('active');
+    if (isOpen && currentIncidentId === alertId) {
+        showScreen('screen-live-alerts');
+        showToast('This alert is over', '', 5000);
+    }
 }
 
 function renderLiveAlerts() {
@@ -185,7 +194,7 @@ function viewIncidentDetail(alertId) {
             
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px;">
                 <span style="color: #888;">Responders:</span>
-                <span style="color: #44ff44; font-weight: 600;">${alert.responderCount || 0} people responding</span>
+                <span style="color: #44ff44; font-weight: 600;">${alert.responderCount === 1 ? '1 person' : `${alert.responderCount || 0} people`} responding</span>
             </div>
         </div>
         
@@ -234,6 +243,7 @@ function viewIncidentDetail(alertId) {
         document.getElementById('incidentDeclined').style.display = 'none';
     }
     
+    document.getElementById('incidentResponseSection').style.display = alert.isMine ? 'none' : 'block';
     renderIncidentResponders(alert);
     showScreen('screen-incident-detail');
 }

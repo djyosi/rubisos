@@ -122,12 +122,13 @@ test('you cannot act for another phone number', async () => {
         ['PATCH', '/api/users/profile', { phone: victim, name: 'Hacked' }],
         ['PATCH', '/api/users/settings', { phone: victim }],
         ['POST', '/api/alerts/send', { senderPhone: victim }],
-        ['POST', '/api/alerts/respond', { responderPhone: victim }],
-        ['GET', `/api/alerts/user/${victim}`]
+        ['POST', '/api/alerts/respond', { responderPhone: victim }]
     ];
     for (const [method, route, body] of attempts) {
         assert.equal((await server.request(method, route, { token, body })).status, 403, `${method} ${route}`);
     }
+    // There is no address for the history of someone else
+    assert.equal((await server.request('GET', `/api/alerts/user/${victim}`, { token })).status, 404);
 });
 
 test('a socket without a valid session is refused', async () => {

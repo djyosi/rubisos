@@ -117,13 +117,13 @@ npm start
 | Render | FREE (sleeps after 15 min inactivity) |
 | Railway | FREE ($5 credit/month) |
 | Heroku | FREE (but limited) |
-| MongoDB Atlas | FREE (if you add database later) |
+| PostgreSQL (for example Neon) | FREE plan available |
 
 ## 🎯 Next Steps
 
 Want me to:
 1. **Deploy to Render now?** (Need your Render account)
-2. **Add database?** (MongoDB for persistent users)
+2. **Add a database** (set `DATABASE_URL`, see above)
 3. **Add push notifications?** (Firebase Cloud Messaging)
 4. **Add user authentication?** (Phone number verification)
 

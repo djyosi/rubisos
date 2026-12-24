@@ -35,8 +35,9 @@
         /* Header */
         .header {
             text-align: center;
-            padding: 30px 20px;
+            padding: 30px 50px; /* leaves room for the menu button */
         }
+        .header h1 { font-size: 26px; }
         .logo {
             font-size: 80px;
             margin-bottom: 10px;
@@ -75,6 +76,11 @@
             font-size: 16px;
             transition: border-color 0.3s;
         }
+        .form-group input[type=checkbox] { width: 20px; height: 20px; flex-shrink: 0; }
+        /* The caller's own alert comes first, and a second SOS cannot be sent by mistake */
+        #screen-home.has-alert .sos-container,
+        #screen-home.has-alert #homeTestSirenBtn { display: none; }
+        #respondersList:empty::before { content: '⏳ Waiting for someone to answer...'; color: #888; }
         .form-group input:focus,
         .form-group select:focus {
             outline: none;
@@ -269,7 +275,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 20px;
+            padding: 20px 20px 20px 70px; /* leaves room for the menu button */
             background: #222;
             border-radius: 12px;
             margin-bottom: 20px;
@@ -361,6 +367,9 @@
             padding: 15px 25px;
             border-radius: 25px;
             font-size: 14px;
+            width: max-content;
+            max-width: 90vw;
+            text-align: center;
             z-index: 3000;
             pointer-events: none; /* never block the buttons underneath */
             display: none;
@@ -714,6 +723,22 @@
             </div>
         </div>
 
+        <div id="toldCard" class="stat-card" style="display: none; margin-bottom: 20px; text-align: left;">
+            <p id="toldTitle" style="font-weight: 600; margin-bottom: 10px;"></p>
+            <div id="toldList"></div>
+            <button class="btn btn-secondary" id="toldCloseBtn" style="margin-top: 10px;">Close</button>
+        </div>
+        <div id="activeAlertSection" style="display: none; margin-bottom: 20px;">
+            <h3 style="margin-bottom: 10px;">Your Active Alert</h3>
+            <p id="alertQuestion" style="display: none; margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
+            <div class="responders-list" id="respondersList">
+                <!-- Responders will be added here -->
+            </div>
+            <button class="btn btn-success" id="safeBtn" style="margin-top: 10px;">✅ I'm Safe Now</button>
+            <button class="btn btn-secondary" id="moreHelpBtn" style="display: none; color: #ff4444;"></button>
+            <button class="btn btn-secondary" id="cancelAlertBtn">False Alarm</button>
+        </div>
+
         <div class="stats-grid">
             <div class="stat-card">
                 <div class="stat-value" id="statAlerts">0</div>
@@ -740,21 +765,6 @@
         </div>
         <button class="btn btn-secondary" id="homeTestSirenBtn" onclick="testSiren()">🔊 Test the Siren</button>
 
-        <div id="toldCard" class="stat-card" style="display: none; margin-top: 20px; text-align: left;">
-            <p id="toldTitle" style="font-weight: 600; margin-bottom: 10px;"></p>
-            <div id="toldList"></div>
-            <button class="btn btn-secondary" id="toldCloseBtn" style="margin-top: 10px;">Close</button>
-        </div>
-        <div id="activeAlertSection" style="display: none;">
-            <h3 style="margin: 20px 0 10px;">Your Active Alert</h3>
-            <p id="alertQuestion" style="display: none; margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
-            <div class="responders-list" id="respondersList">
-                <!-- Responders will be added here -->
-            </div>
-            <button class="btn btn-success" id="safeBtn" style="margin-top: 10px;">✅ I'm Safe Now</button>
-            <button class="btn btn-secondary" id="moreHelpBtn" style="display: none; color: #ff4444;"></button>
-            <button class="btn btn-secondary" id="cancelAlertBtn">False Alarm</button>
-        </div>
     </div>
 
     <!-- SCREEN 3: Send Alert (Type Selection) -->
@@ -995,15 +1005,9 @@
             <p class="tagline">People who can respond to alerts</p>
         </div>
 
-        <div class="stats-grid" style="margin-bottom: 20px;">
-            <div class="stat-card">
-                <div class="stat-value" id="nearbyOnline">0</div>
-                <div class="stat-label">Online Now</div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-value" id="nearbyTotal">0</div>
-                <div class="stat-label">Total Users</div>
-            </div>
+        <div class="stat-card" style="margin-bottom: 20px;">
+            <div class="stat-value" id="nearbyOnline">0</div>
+            <div class="stat-label">Online within 3 km</div>
         </div>
 
         <div class="responders-list" id="nearbyList">
@@ -1218,8 +1222,8 @@
                 </div>
             `).join('');
             document.getElementById('receiveTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
-                <label style="display: flex; align-items: center; gap: 5px; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
-                    <input type="checkbox" class="alert-type-checkbox" value="${type}" checked> ${icon} ${label}
+                <label style="display: flex; align-items: center; gap: 10px; margin: 0; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
+                    <input type="checkbox" class="alert-type-checkbox" value="${type}" checked> <span>${icon} ${label}</span>
                 </label>
             `).join('');
             document.querySelectorAll('.alert-type-btn').forEach(btn => {
@@ -1264,7 +1268,8 @@
             });
 
             socket.on('connect', () => {
-                showToast('Connected to emergency network', 'success');
+                if (connectionWasLost) showToast('Connected again', 'success');
+                connectionWasLost = false;
                 document.getElementById('connectionBar').classList.add('connected');
                 document.getElementById('connectionText').textContent = 'Connected';
 
@@ -1272,18 +1277,24 @@
                 registerWithServer();
             });
 
-            socket.on('disconnect', () => {
-                showToast('Disconnected from network', 'error');
+            socket.onAny(refreshStats);
+
+            socket.on('disconnect', (reason) => {
+                // Not when we reconnect on purpose, after the app was in the background
+                connectionWasLost = reason !== 'io client disconnect';
+                if (connectionWasLost) showToast('Connection lost. Trying again...', 'error');
                 document.getElementById('connectionBar').classList.remove('connected');
             });
 
             socket.on('registered', (data) => {
                 if (data.success) {
-                    document.getElementById('nearbyCount').textContent = `${data.nearbyCount} helpers nearby`;
+                    if (data.user) saveCurrentUser(data.user);
                     // Also after a break in the connection: people may have answered meanwhile
                     if (data.activeAlert) showActiveAlert(data.activeAlert);
                     else hideActiveAlert();
                     setJourney(data.journey);
+                    if (data.journey && sessionStorage.getItem('rubisos_directions_open')) openJourney();
+                    sessionStorage.removeItem('rubisos_directions_open');
                     showWhoKnows(data.whoKnows);
                     showAlertOver(data.alertOver);
                     // An alert that arrived while the app was closed
@@ -1293,6 +1304,7 @@
                     if (data.pendingAlert && !isOpen && !myResponses.has(data.pendingAlert.alertId)) {
                         receiveAlert(data.pendingAlert);
                     }
+                    checkVersion(data.version);
                 }
             });
 
@@ -1417,15 +1429,58 @@
 
             // An alert we did not answer is over
             socket.on('alert-cancelled', ({ alertId }) => {
+                forgetIncident(alertId);
                 if (incomingAlertData && incomingAlertData.alertId === alertId) {
                     closeModal('incomingAlertModal');
                 }
             });
         }
 
+        let connectionWasLost = false;
+
+        // The numbers on the home screen, after anything has happened
+        let statsTimer = null;
+        function refreshStats() {
+            clearTimeout(statsTimer);
+            statsTimer = setTimeout(async () => {
+                if (document.hidden || !socket?.connected || !currentUser) return;
+                const stats = await request('get-stats');
+                if (!stats) return;
+                const { nearbyCount: count } = stats;
+                document.getElementById('nearbyCount').textContent = `${count} helper${count === 1 ? '' : 's'} nearby`;
+                document.getElementById('statAlerts').textContent = stats.activeAlerts;
+                document.getElementById('statResponded').textContent = stats.helped;
+            }, 300);
+        }
+        setInterval(refreshStats, 30000); // people come and go
+
+        // An iPhone keeps the app open for days, so it has to notice by itself that it is outdated.
+        // Loading it again turns the sound off until a tap: only do it while someone is using it.
+        let loadedVersion = null;
+        let newVersionIsOut = false;
+        let lastUsedAt = Date.now();
+        ['touchend', 'click', 'keydown'].forEach(type => document.addEventListener(type, () => { lastUsedAt = Date.now(); }, true));
+
+        function checkVersion(version) {
+            loadedVersion = loadedVersion || version;
+            if (version && version !== loadedVersion) newVersionIsOut = true;
+            updateApp();
+        }
+
+        function updateApp() {
+            if (!newVersionIsOut || document.hidden || !socket?.connected || Date.now() - lastUsedAt > 60000) return;
+            const isActive = id => document.getElementById(id).classList.contains('active');
+            const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+            if (isTyping || ['incomingAlertModal', 'screen-send-alert', 'screen-profile', 'screen-settings'].some(isActive)) return;
+            if (isActive('navigationModal')) sessionStorage.setItem('rubisos_directions_open', '1');
+            location.reload();
+        }
+        setInterval(updateApp, 3000);
+
         // The phone may have dropped the connection while locked: reconnect at once, not after a timeout
         let hiddenAt = 0;
         document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) lastUsedAt = Date.now();
             if (document.hidden) {
                 hiddenAt = Date.now();
             } else if (socket && currentUser && Date.now() - hiddenAt > 5000) {
@@ -1738,11 +1793,13 @@
             moreHelpBtn.style.display = canAskMore || question ? 'block' : 'none';
             document.getElementById('cancelAlertBtn').style.display = question === 'ended' ? 'none' : 'block';
             document.getElementById('activeAlertSection').style.display = 'block';
+            document.getElementById('screen-home').classList.add('has-alert');
         }
 
         function hideActiveAlert() {
             currentAlertId = null;
             document.getElementById('activeAlertSection').style.display = 'none';
+            document.getElementById('screen-home').classList.remove('has-alert');
         }
 
         // Tells the server we are coming. Resolves with the trip details, or null if it was refused.
@@ -1790,6 +1847,7 @@
                 return;
             }
             if (respondingAlertId === news.alertId) setJourney(null);
+            forgetIncident(news.alertId);
             document.getElementById('alertOverTitle').textContent = news.title;
             document.getElementById('alertOverMessage').textContent = news.message;
             const call = document.getElementById('alertOverCall');
@@ -2040,6 +2098,7 @@
         function showScreen(screenId) {
             document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
             document.getElementById(screenId).classList.add('active');
+            window.scrollTo(0, 0);
             closeMenu();
         }
 
@@ -2148,6 +2207,9 @@
             document.getElementById('profileNameInput').value = currentUser.name || '';
             document.getElementById('profileEmailInput').value = currentUser.email || '';
             document.getElementById('profileBloodType').value = currentUser.bloodType || '';
+            document.getElementById('profileMedicalNotes').value = currentUser.medicalNotes || '';
+            document.getElementById('profileEmergencyName').value = currentUser.emergencyContact?.name || '';
+            document.getElementById('profileEmergencyPhone').value = currentUser.emergencyContact?.phone || '';
             document.getElementById('menuUserName').textContent = currentUser.name;
         }
 
@@ -2166,17 +2228,31 @@
                 }
             };
 
-            try {
-                const data = await api('/api/users/profile', { method: 'PATCH', body: { phone: currentUser.phone, ...updates } });
-                if (data.success) {
-                    currentUser = { ...currentUser, ...updates };
-                    localStorage.setItem('rubisos_user', JSON.stringify(currentUser));
-                    showToast('Profile updated!', 'success');
-                    updateUserDisplay();
-                }
-            } catch (error) {
-                showToast('Failed to update profile', 'error');
+            if (await saveAccount('profile', updates)) {
+                showToast('Profile updated!', 'success');
+                loadProfile();
             }
+        }
+
+        // Resolves with true once the server has saved it
+        async function saveAccount(part, changes) {
+            try {
+                const data = await api(`/api/users/${part}`, { method: 'PATCH', body: changes });
+                if (!data.success) throw new Error(data.error);
+                saveCurrentUser(data.user);
+                return true;
+            } catch (error) {
+                console.error(error);
+                showToast(`Not saved: ${error.message}`, 'error', 6000);
+                return false;
+            }
+        }
+
+        // Keeps what the server knows about us, on this device too
+        function saveCurrentUser(user) {
+            currentUser = user;
+            localStorage.setItem('rubisos_user', JSON.stringify(user));
+            updateUserDisplay();
         }
 
         // Load alerts
@@ -2184,19 +2260,21 @@
             if (!currentUser) return;
             
             try {
-                const data = await api(`/api/alerts/user/${currentUser.phone}`);
+                const data = await api('/api/alerts/history');
+                if (!data.success) throw new Error(data.error);
                 
                 const container = document.getElementById('alertsList');
                 if (data.alerts && data.alerts.length > 0) {
                     container.innerHTML = data.alerts.map(alert => `
                         <div class="stat-card" style="margin-bottom: 10px; text-align: left;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                                <span style="font-weight: 600;">${typeInfo(alert.type).label}</span>
-                                <span style="color: ${alert.status === 'active' ? '#44ff44' : '#888'};">${escapeHtml(alert.status)}</span>
+                                <span style="font-weight: 600;">${typeInfo(alert.type).icon} ${typeInfo(alert.type).label}</span>
+                                <span style="color: ${alert.status === 'active' ? '#ff4444' : '#888'};">${{ active: 'Active', resolved: 'Over', cancelled: 'False alarm' }[alert.status]}</span>
                             </div>
-                            <p style="color: #888; font-size: 12px;">${new Date(alert.createdAt).toLocaleString()}</p>
-                            <p style="margin-top: 5px;">${escapeHtml(alert.location.address)}</p>
-                            <p style="color: #ff4444; margin-top: 5px;">${alert.responderCount} responders</p>
+                            <p>${alert.isMine ? 'You asked for help' : `You helped ${escapeHtml(alert.senderName)}`}</p>
+                            <p style="color: #888; font-size: 12px; margin-top: 5px;">${new Date(alert.createdAt).toLocaleString()}</p>
+                            <p style="margin-top: 5px;">${escapeHtml(alert.address)}</p>
+                            <p style="color: #888; margin-top: 5px;">${alert.responderCount === 1 ? '1 person' : `${alert.responderCount} people`} responded</p>
                         </div>
                     `).join('');
                 } else {
@@ -2209,37 +2287,40 @@
                 }
             } catch (error) {
                 console.error('Failed to load alerts:', error);
+                showToast('Could not load your alerts. Please try again.', 'error');
             }
         }
 
         // Load nearby users
         async function loadNearby() {
-            if (!currentUser || !currentLocation) return;
+            if (!currentUser) return;
             
             try {
-                const data = await api(`/api/users/nearby?lat=${currentLocation.lat}&lng=${currentLocation.lng}&radius=3`);
+                const data = await api('/api/users/nearby');
+                if (!data.success) throw new Error(data.error);
                 
                 document.getElementById('nearbyOnline').textContent = data.count || 0;
                 
                 const container = document.getElementById('nearbyList');
-                if (data.users && data.users.length > 0) {
-                    container.innerHTML = data.users.map(user => `
+                if (data.helpers.length > 0) {
+                    container.innerHTML = data.helpers.map(helper => `
                         <div class="responder-item">
                             <div style="display: flex; align-items: center; gap: 10px;">
                                 <span style="font-size: 24px;">👤</span>
                                 <div>
-                                    <div class="responder-name">${escapeHtml(user.name)}</div>
-                                    <div style="color: #888; font-size: 12px;">${escapeHtml(user.distance)} km away</div>
+                                    <div class="responder-name">Helper</div>
+                                    <div style="color: #888; font-size: 12px;">${escapeHtml(helper.distance)} km away</div>
                                 </div>
                             </div>
                             <span style="color: #44ff44; font-size: 12px;">● Online</span>
                         </div>
                     `).join('');
                 } else {
-                    container.innerHTML = '<p style="color: #888; text-align: center; padding: 20px;">No users nearby</p>';
+                    container.innerHTML = '<p style="color: #888; text-align: center; padding: 20px;">Nobody is online within 3 km</p>';
                 }
             } catch (error) {
                 console.error('Failed to load nearby:', error);
+                document.getElementById('nearbyList').innerHTML = '<p style="color: #ff4444; text-align: center; padding: 20px;">Could not load. Please try again.</p>';
             }
         }
 
@@ -2248,6 +2329,9 @@
             if (!currentUser) return;
             document.getElementById('settingsPush').checked = currentUser.pushEnabled !== false;
             document.getElementById('settingsAvailable').checked = currentUser.canReceiveAlerts !== false;
+            document.querySelectorAll('.alert-type-checkbox').forEach(box => {
+                box.checked = !currentUser.alertTypes || currentUser.alertTypes.includes(box.value);
+            });
         }
 
         // Save settings
@@ -2260,16 +2344,7 @@
                 alertTypes: Array.from(document.querySelectorAll('.alert-type-checkbox:checked')).map(cb => cb.value)
             };
 
-            try {
-                const data = await api('/api/users/settings', { method: 'PATCH', body: { phone: currentUser.phone, ...settings } });
-                if (data.success) {
-                    currentUser = { ...currentUser, ...settings };
-                    localStorage.setItem('rubisos_user', JSON.stringify(currentUser));
-                    showToast('Settings saved!', 'success');
-                }
-            } catch (error) {
-                showToast('Failed to save settings', 'error');
-            }
+            if (await saveAccount('settings', settings)) showToast('Settings saved!', 'success');
         }
 
         // Notification System
@@ -2353,13 +2428,10 @@
             showToast('All notifications cleared', 'success');
         }
 
-        function viewAlert(alertId) {
-            // Find alert and show details
-            const notification = notifications.find(n => n.data && n.data.alertId === alertId);
-            if (notification && notification.data) {
-                incomingAlertData = notification.data;
-                showIncomingAlert(notification.data);
-            }
+        async function viewAlert(alertId) {
+            await loadLiveAlerts(); // it may have ended since
+            if (activeLiveAlerts.some(a => a.alertId === alertId)) viewIncidentDetail(alertId);
+            else showToast('This alert is over', '', 5000);
         }
 
         function updateBadge(badgeId) {

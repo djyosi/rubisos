@@ -1,0 +1,78 @@
+// routes/account.js - The logged-in user's settings, profile and history, and who is nearby.
+// They run behind the session check in index.js, which sets req.session.
+const express = require('express');
+const ALERT_TYPES = require('../../client/alert-types');
+const GeoService = require('../services/geolocation');
+
+function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanText }) {
+    const router = express.Router();
+    const refuse = (res, status, error) => res.status(status).json({ success: false, error });
+
+    // Everything here is about the user's own account
+    router.use((req, res, next) => {
+        req.user = users.get(req.session.phone);
+        if (!req.user) return refuse(res, 404, 'Please register first');
+        next();
+    });
+
+    router.patch('/users/settings', (req, res) => {
+        const { canReceiveAlerts, pushEnabled, alertTypes } = req.body || {};
+        const isSwitch = value => value === undefined || typeof value === 'boolean';
+        const areTypes = alertTypes === undefined
+            || (Array.isArray(alertTypes) && alertTypes.every(type => typeof type === 'string' && Object.hasOwn(ALERT_TYPES, type)));
+        if (!isSwitch(canReceiveAlerts) || !isSwitch(pushEnabled) || !areTypes) return refuse(res, 400, 'These settings are not valid');
+
+        if (canReceiveAlerts !== undefined) req.user.canReceiveAlerts = canReceiveAlerts;
+        if (pushEnabled !== undefined) req.user.pushEnabled = pushEnabled;
+        if (alertTypes !== undefined) req.user.alertTypes = [...new Set(alertTypes)];
+        res.json({ success: true, user: describeUser(req.user) });
+    });
+
+    router.patch('/users/profile', (req, res) => {
+        const { name, email, bloodType, medicalNotes, emergencyContact } = req.body || {};
+        if (name !== undefined && !cleanText(name, 100)) return refuse(res, 400, 'Your name cannot be empty');
+
+        if (name !== undefined) req.user.name = cleanText(name, 100);
+        if (email !== undefined) req.user.email = cleanText(email, 200);
+        if (bloodType !== undefined) req.user.bloodType = cleanText(bloodType, 3);
+        if (medicalNotes !== undefined) req.user.medicalNotes = cleanText(medicalNotes, 2000);
+        if (emergencyContact !== undefined) {
+            req.user.emergencyContact = {
+                name: cleanText(emergencyContact?.name, 100),
+                phone: cleanText(emergencyContact?.phone, 20)
+            };
+        }
+        res.json({ success: true, user: describeUser(req.user) });
+    });
+
+    // How far helpers are, but not who they are: users do not know each other
+    router.get('/users/nearby', (req, res) => {
+        const helpers = findNearby(req.user)
+            .map(user => GeoService.describeTrip(user.currentLocation, req.user.currentLocation).km)
+            .sort((a, b) => a - b)
+            .map(km => ({ distance: km.toFixed(1) }));
+        res.json({ success: true, count: helpers.length, helpers });
+    });
+
+    // Alerts this user sent, or said they would come to
+    router.get('/alerts/history', (req, res) => {
+        const { phone } = req.user;
+        const history = Array.from(alerts.values())
+            .filter(alert => alert.senderPhone === phone || alert.responders.some(r => r.phone === phone))
+            .sort((a, b) => b.createdAt - a.createdAt)
+            .map(alert => ({
+                type: alert.type,
+                status: alert.status,
+                isMine: alert.senderPhone === phone,
+                senderName: alert.senderName,
+                address: alert.location.address,
+                responderCount: alert.responders.length,
+                createdAt: alert.createdAt
+            }));
+        res.json({ success: true, alerts: history });
+    });
+
+    return router;
+}
+
+module.exports = createAccountRoutes;

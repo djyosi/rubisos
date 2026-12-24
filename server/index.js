@@ -3,11 +3,9 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const path = require('path');
-const mongoose = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
 
 // Services
-const connectDB = require('./services/database');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
@@ -17,8 +15,9 @@ const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone } = require('./services/auth');
 
 // Routes
-const userRoutes = require('./routes/users');
-const alertRoutes = require('./routes/alerts');
+const crypto = require('crypto');
+const fs = require('fs');
+const createAccountRoutes = require('./routes/account');
 
 const app = express();
 const server = http.createServer(app);
@@ -61,10 +60,15 @@ const auth = createAuth({
     sessions
 });
 
-// Connect to database (non-blocking)
-connectDB().catch(err => {
-    console.log('⚠️ MongoDB not available, using in-memory storage only');
-});
+// Changes with every version of the app, so that apps left open can tell they are outdated
+const APP_VERSION = process.env.APP_VERSION || readVersion();
+function readVersion() {
+    const folder = path.join(__dirname, '../client');
+    const hash = crypto.createHash('sha256');
+    fs.readdirSync(folder).filter(name => /\.(html|js)$/.test(name)).sort()
+        .forEach(name => hash.update(fs.readFileSync(path.join(folder, name))));
+    return hash.digest('hex').slice(0, 12);
+}
 
 // ============ API ENDPOINTS ============
 
@@ -89,6 +93,12 @@ function describeUser(user) {
         dateOfBirth: user.dateOfBirth,
         homeAddress: user.homeAddress,
         bloodType: user.bloodType,
+        email: user.email || '',
+        medicalNotes: user.medicalNotes || '',
+        emergencyContact: user.emergencyContact || { name: '', phone: '' },
+        canReceiveAlerts: user.canReceiveAlerts !== false,
+        pushEnabled: user.pushEnabled !== false,
+        alertTypes: user.alertTypes || Object.keys(ALERT_TYPES),
         age: Math.floor((new Date() - user.dateOfBirth) / 31536000000)
     };
 }
@@ -119,6 +129,7 @@ function alertHelpers(alert, radiusKm) {
         const reachable = user.isOnline || push.canPush(user);
         const alreadyAlerted = alert.recipients.some(r => r.phone === phone);
         if (phone === alert.senderPhone || alreadyAlerted || !reachable || user.canReceiveAlerts === false) return;
+        if (user.alertTypes && !user.alertTypes.includes(alert.type)) return;
 
         // Helpers whose location is unknown may be close, so they are included in the wider group
         const { km, distance } = GeoService.describeTrip(user.currentLocation, alert.location);
@@ -158,6 +169,26 @@ function widenAlert(alert) {
     console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
     const sender = inMemoryUsers.get(alert.senderPhone);
     if (sender?.socketId) io.to(sender.socketId).emit('alert-widened', { alertId: alert.alertId, helpersNotified });
+}
+
+// Other people who are online within the distance alerts can reach
+function findNearby(user) {
+    if (!user.currentLocation) return [];
+    return Array.from(inMemoryUsers.values()).filter(other => {
+        if (other === user || !other.isOnline) return false;
+        const { km } = GeoService.describeTrip(other.currentLocation, user.currentLocation);
+        return km !== null && km <= WIDE_KM;
+    });
+}
+
+// The numbers on the home screen
+function describeStats(user) {
+    const alerts = Array.from(inMemoryAlerts.values());
+    return {
+        nearbyCount: findNearby(user).length,
+        activeAlerts: alerts.filter(a => a.status === 'active' && canSeeAlert(a, user)).length,
+        helped: alerts.filter(a => a.responders.some(r => r.phone === user.phone && r.status === 'arrived')).length
+    };
 }
 
 // Whether more people may still join
@@ -454,6 +485,7 @@ function describeAlert(alert, viewer) {
         type: alert.type,
         status: alert.status,
         needsHelpers: needsHelpers(alert),
+        isMine: isSender,
         senderName: alert.senderName,
         ...((isSender || isResponder) && { senderPhone: alert.senderPhone }),
         location: alert.location,
@@ -572,8 +604,7 @@ app.get('/api/alerts/all-active', (req, res) => {
 });
 
 // Other routes
-app.use('/api/users', userRoutes);
-app.use('/api/alerts', alertRoutes);
+app.use('/api', createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAlerts, describeUser, findNearby, cleanText }));
 
 // ============ SOCKET.IO ============
 
@@ -621,20 +652,6 @@ io.on('connection', (socket) => {
             
             console.log(`✅ User online: ${user.id}`);
             
-            // Count nearby helpers
-            let nearbyCount = 0;
-            if (location) {
-                inMemoryUsers.forEach((u, p) => {
-                    if (p !== phone && u.isOnline && u.currentLocation) {
-                        const dist = GeoService.calculateDistance(
-                            location.lat, location.lng,
-                            u.currentLocation.lat, u.currentLocation.lng
-                        );
-                        if (dist <= WIDE_KM) nearbyCount++;
-                    }
-                });
-            }
-            
             // Lets the sender pick their alert back up (and cancel it) after a reload
             const ownAlert = Array.from(inMemoryAlerts.values())
                 .filter(a => (a.status === 'active' || a.endedBy) && a.senderPhone === phone)
@@ -645,7 +662,8 @@ io.on('connection', (socket) => {
             reply(ack, 'registered', {
                 success: true,
                 userId: user.id,
-                nearbyCount,
+                user: describeUser(user),
+                version: APP_VERSION,
                 pendingAlert: pendingAlert ? describeRequest(pendingAlert, user) : null,
                 journey: findJourney(user),
                 activeAlert: ownAlert ? describeOwnAlert(ownAlert) : null,
@@ -672,6 +690,11 @@ io.on('connection', (socket) => {
         } catch (error) {
             console.error('Update location error:', error);
         }
+    });
+
+    socket.on('get-stats', (data, ack) => {
+        const user = inMemoryUsers.get(socket.userPhone);
+        if (user && typeof ack === 'function') ack(describeStats(user));
     });
 
     // Send SOS alert
@@ -770,6 +793,11 @@ io.on('connection', (socket) => {
 
             if (alert.status !== 'active') {
                 reply(ack, 'response-error', { success: false, error: 'This alert is no longer active' });
+                return;
+            }
+
+            if (alert.senderPhone === responder.phone) {
+                reply(ack, 'response-error', { success: false, error: 'This is your own alert' });
                 return;
             }
 
@@ -1046,7 +1074,7 @@ app.get('/api/health', (req, res) => {
         timestamp: new Date(),
         onlineUsers: Array.from(inMemoryUsers.values()).filter(u => u.isOnline).length,
         activeAlerts: Array.from(inMemoryAlerts.values()).filter(a => a.status === 'active').length,
-        mongodb: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected'
+        storage: process.env.DATABASE_URL ? 'database' : 'memory'
     });
 });
 

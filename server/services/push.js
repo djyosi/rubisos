@@ -28,7 +28,7 @@ function cleanSubscription(subscription) {
     return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
-const canPush = (user) => !!user?.pushDevices?.length;
+const canPush = (user) => user?.pushEnabled !== false && !!user?.pushDevices?.length;
 
 // sessionId ties the device to a login, so logging out stops its messages
 function addDevice(user, sessionId, subscription) {
@@ -42,7 +42,8 @@ function removeSession(user, sessionId) {
 
 // message: { title, body, alertId }. Never rejects, and never delays the caller.
 function pushTo(user, message) {
-    (user?.pushDevices || []).forEach(async (device) => {
+    if (!canPush(user)) return;
+    user.pushDevices.forEach(async (device) => {
         try {
             await webpush.sendNotification(device.subscription, JSON.stringify(message), {
                 urgency: 'high', TTL: 60 * 60, timeout: 10000
