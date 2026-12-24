@@ -39,6 +39,8 @@ npm test
 - [ ] User registration (name, photo, contacts)
 - [ ] Basic map showing nearby helpers
 
+See [ROADMAP.md](ROADMAP.md) for what is planned next.
+
 ## 🔮 Phase 2 Features
 
 - [ ] Live video streaming
