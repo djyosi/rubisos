@@ -131,7 +131,9 @@ test('"I\'m safe now" ends the alert for everyone', async t => {
     const { sender, helpers: [a, b], alertId } = await emergency(t, 2);
     await come(alertId, a);
     assert.equal((await sender.send('cancel-alert', { alertId, reason: 'safe' })).success, true);
-    for (const helper of [a, b]) assert.match((await helper.waitFor('alert-cancelled')).message, /Ann is safe/);
+    await a.waitFor('alert-over', e => e.title === 'Ann is safe');
+    await b.waitFor('alert-cancelled');
+    assert.equal(b.got('alert-over').length, 0); // never said they would come
     assert.equal((await a.register()).journey, null);
     assert.equal((await sender.register()).activeAlert, null);
     assert.equal((await a.send('mark-arrived', { alertId })).success, false);
@@ -162,11 +164,11 @@ test('once the caller confirms being safe, an ended alert is gone', async t => {
     await come(alertId, a);
     await a.send('mark-arrived', { alertId });
     await a.send('end-alert', { alertId });
-    const told = a.got('alert-cancelled').length;
+    const told = a.got('alert-over').length;
     assert.equal((await sender.send('cancel-alert', { alertId, reason: 'safe' })).success, true);
     assert.equal((await sender.register()).activeAlert, null);
     assert.equal((await sender.send('reopen-alert', { alertId })).success, false);
-    assert.equal(a.got('alert-cancelled').length, told);
+    assert.equal(a.got('alert-over').length, told);
 });
 
 test('time alone never ends an alert: a silent caller is reported to the helpers', async t => {
@@ -212,7 +214,7 @@ test('someone whose app is closed gets the news as a push message', async t => {
     assert.match(pushes().at(-1), /Enough people are helping/);
     await sender.send('cancel-alert', { alertId, reason: 'safe' });
     await d.waitFor('alert-cancelled');
-    assert.match(pushes().at(-1), /Ann is safe/);
+    assert.match(pushes().at(-1), /The alert is over/);
 });
 
 // ---- On screen ----
@@ -266,7 +268,7 @@ test('on screen: arriving asks the caller, a helper ends it, the caller reopens 
 
     await sender.click('#safeBtn');
     await sender.locator('#activeAlertSection').waitFor({ state: 'hidden' });
-    await toast(helper, 'Bea is safe');
+    await helper.locator('#alertOverModal.active', { hasText: 'Bea is safe' }).waitFor();
     await helper.locator('#tripCard').waitFor({ state: 'hidden' });
 });
 

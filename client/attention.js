@@ -4,9 +4,11 @@
 // Browsers, iPhones above all, only allow sound that was started by a tap. Playing the siren
 // once, muted, during any tap allows the same audio element to be played later without one.
 const SIREN_LENGTH = 60000; // ms
-const siren = new Audio(createSiren());
+const siren = new Audio(createSound(createBell));
 siren.loop = true;
 let soundReady = false;
+const chime = new Audio(createSound(createChime));
+let chimeReady = false;
 let isTestingSiren = false;
 let alarmTimer = null; // set while an alert is waiting for an answer
 
@@ -29,10 +31,23 @@ function createBell(rate) {
     return samples.map(value => Math.tanh(3 * value / peak) * 0.95); // louder, without distorting harshly
 }
 
+// Two soft falling notes: good news, nothing like the siren
+function createChime(rate) {
+    const samples = new Float32Array(rate * 1.6);
+    [[0, 784], [0.35, 523]].forEach(([start, note]) => {
+        for (let i = 0; i < rate * 1.2; i++) {
+            const time = i / rate;
+            samples[Math.round(start * rate) + i] += 0.4 * Math.sin(2 * Math.PI * note * time)
+                * Math.exp(-4 * time) * Math.min(1, time / 0.02);
+        }
+    });
+    return samples;
+}
+
 // The address of a WAV file made here: it must play without a connection
-function createSiren() {
+function createSound(createSamples) {
     const rate = 32000;
-    const samples = createBell(rate);
+    const samples = createSamples(rate);
     const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
     const text = (offset, value) => [...value].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
     text(0, 'RIFF');
@@ -61,7 +76,26 @@ function silenceSiren() {
     siren.currentTime = 0;
 }
 
+function playChime() {
+    chime.muted = false;
+    chime.currentTime = 0;
+    chime.play().then(() => { chimeReady = true; }).catch(error => console.error('The chime is blocked until a tap:', error));
+}
+
+async function unlockChime() {
+    if (chimeReady || !chime.paused) return;
+    try {
+        chime.muted = true;
+        await chime.play();
+        chimeReady = true;
+        if (chime.muted) chime.pause(); // unless it was needed in the meantime
+    } catch (error) {
+        console.error('The chime is still blocked:', error);
+    }
+}
+
 async function unlockSound() {
+    unlockChime();
     if (soundReady && !(alarmTimer && siren.paused)) return;
     try {
         if (navigator.audioSession) navigator.audioSession.type = 'playback'; // sound even in silent mode

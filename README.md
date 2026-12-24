@@ -127,5 +127,8 @@ who has arrived ends it (the caller can reopen it). It never ends by itself: aft
 caller is asked whether they still need help, and after 5 minutes without an answer the helpers
 are told.
 
+When an alert ends, everyone who was coming gets a message to turn back, which stays until they
+confirm it. The caller sees who has read it.
+
 People whose location is unknown are included in the second step. The distances and the
 delay are set at the top of the alert code in `server/index.js`.

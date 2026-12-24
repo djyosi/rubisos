@@ -273,14 +273,71 @@ function checkSender(alert) {
     keepGoing(alert);
 }
 
-// Tells everyone who was alerted, except the person who ended it
-function endAlert(alert, status, { title, message, by }) {
-    alert.status = status;
+// What someone who was coming, or is there, has to know when the alert is over
+function describeEnd(alert, helper) {
+    const { reason, helperName } = alert.end;
+    const name = alert.senderName;
+    // Someone may be forced to say that all is well
+    const isDangerous = Boolean(ALERT_TYPES[alert.type].warning) && reason !== 'ended';
+    const title = {
+        safe: isDangerous ? `${name} says they are safe` : `${name} is safe`,
+        'false-alarm': isDangerous ? `${name} says it was a false alarm` : 'It was a false alarm',
+        ended: `${helperName} is with ${name} and ended the alert`
+    }[reason];
+    const advice = isDangerous ? 'If something feels wrong, call them or the police. ' : '';
+    return {
+        alertId: alert.alertId,
+        title,
+        message: `${advice}${helper.status === 'coming' ? 'You can turn back. ' : ''}Thank you for helping!`,
+        ...(isDangerous && { senderPhone: alert.senderPhone })
+    };
+}
+
+// The latest ended alert this helper has not confirmed knowing about
+function findUnreadEnd(phone) {
+    const alert = Array.from(inMemoryAlerts.values())
+        .filter(a => a.end && a.responders.some(r => r.phone === phone && !r.knowsEnd))
+        .pop();
+    return alert ? describeEnd(alert, alert.responders.find(r => r.phone === phone)) : null;
+}
+
+// Shows the sender which helpers know that the alert is over
+function describeWhoKnows(alert) {
+    return {
+        alertId: alert.alertId,
+        reason: alert.end.reason,
+        helpers: alert.responders.map(({ name, phone, knowsEnd }) => ({ name, phone, knowsEnd: Boolean(knowsEnd) }))
+    };
+}
+
+// Only about the latest alert, until the sender closes it
+function findWhoKnows(phone) {
+    const alert = Array.from(inMemoryAlerts.values()).filter(a => a.senderPhone === phone).pop();
+    const isShown = alert?.end && !alert.endedBy && !alert.end.isClosed && alert.responders.length > 0;
+    return isShown ? describeWhoKnows(alert) : null;
+}
+
+// end: { reason: 'safe', 'false-alarm' or 'ended', helperName and helperPhone of the helper who ended it }
+function endAlert(alert, end) {
+    alert.status = end.reason === 'false-alarm' ? 'cancelled' : 'resolved';
     alert.isAsking = false;
     alert.isUnanswered = false;
-    notifyHelpers(alert, 'alert-cancelled', { alertId: alert.alertId, message });
+    alert.end = end;
+
+    alert.responders.forEach(helper => {
+        helper.knowsEnd = helper.phone === end.helperPhone;
+        if (helper.knowsEnd) return;
+        const news = describeEnd(alert, helper);
+        emitTo(helper.phone, 'alert-over', news);
+        push.pushTo(inMemoryUsers.get(helper.phone), { title: `✅ ${news.title}`, body: news.message, alertId: alert.alertId });
+    });
+    // The others never said they would come
     new Set(alert.recipients.map(r => r.phone)).forEach(phone => {
-        if (phone !== by) push.pushTo(inMemoryUsers.get(phone), { title, body: message, alertId: alert.alertId });
+        if (alert.responders.some(r => r.phone === phone)) return;
+        emitTo(phone, 'alert-cancelled', { alertId: alert.alertId });
+        push.pushTo(inMemoryUsers.get(phone), {
+            title: 'The alert is over', body: `${alert.senderName} no longer needs help.`, alertId: alert.alertId
+        });
     });
 }
 
@@ -591,7 +648,9 @@ io.on('connection', (socket) => {
                 nearbyCount,
                 pendingAlert: pendingAlert ? describeRequest(pendingAlert, user) : null,
                 journey: findJourney(user),
-                activeAlert: ownAlert ? describeOwnAlert(ownAlert) : null
+                activeAlert: ownAlert ? describeOwnAlert(ownAlert) : null,
+                alertOver: findUnreadEnd(phone),
+                whoKnows: findWhoKnows(phone)
             });
         } catch (error) {
             console.error('Registration error:', error);
@@ -881,9 +940,7 @@ io.on('connection', (socket) => {
                 return;
             }
             alert.endedBy = helper.name;
-            endAlert(alert, 'resolved', {
-                title: '✅ The alert is over', message: `${helper.name} is with ${alert.senderName} and ended the alert.`, by: helper.phone
-            });
+            endAlert(alert, { reason: 'ended', helperName: helper.name, helperPhone: helper.phone });
             updateSender(alert);
             push.pushTo(inMemoryUsers.get(alert.senderPhone), {
                 title: `✅ ${helper.name} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.', alertId: alert.alertId
@@ -903,6 +960,7 @@ io.on('connection', (socket) => {
             if (!alert) return;
             alert.status = 'active';
             alert.endedBy = null;
+            alert.end = null;
             keepGoing(alert);
             const helpersNotified = askForMore(alert);
             alert.responders.forEach(({ phone }) => {
@@ -930,22 +988,38 @@ io.on('connection', (socket) => {
 
             if (alert.endedBy) {
                 alert.endedBy = null; // the helpers already know that it is over
-            } else if (data.reason === 'safe') {
-                endAlert(alert, 'resolved', {
-                    title: '✅ The alert is over', message: `${alert.senderName} is safe now. Thank you!`
-                });
             } else {
-                endAlert(alert, 'cancelled', {
-                    title: 'Alert cancelled', message: `The alert was cancelled: ${alert.senderName} no longer needs help.`
-                });
+                endAlert(alert, { reason: data.reason === 'safe' ? 'safe' : 'false-alarm' });
             }
 
-            reply(ack, 'alert-cancelled-confirmed', { success: true, alertId });
+            reply(ack, 'alert-cancelled-confirmed', { success: true, alertId, whoKnows: findWhoKnows(alert.senderPhone) });
             console.log(`❌ Alert ${alertId} ended by its sender`);
         } catch (error) {
             console.error('Cancel alert error:', error);
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
+    });
+
+    // A helper has read that the alert is over
+    socket.on('read-alert-over', (data, ack) => {
+        try {
+            const alert = inMemoryAlerts.get(data?.alertId);
+            const helper = alert?.end && alert.responders.find(r => r.phone === socket.userPhone);
+            if (helper) {
+                helper.knowsEnd = true;
+                emitTo(alert.senderPhone, 'who-knows', findWhoKnows(alert.senderPhone));
+            }
+            // Another alert may have ended too
+            if (typeof ack === 'function') ack({ success: true, alertOver: findUnreadEnd(socket.userPhone) });
+        } catch (error) {
+            console.error('Read alert over error:', error);
+        }
+    });
+
+    // The sender has seen enough of who knows
+    socket.on('close-who-knows', (data) => {
+        const alert = inMemoryAlerts.get(data?.alertId);
+        if (alert?.end && alert.senderPhone === socket.userPhone) alert.end.isClosed = true;
     });
 
     // Disconnect

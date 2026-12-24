@@ -138,7 +138,7 @@ test('a helper whose app is closed gets a push, and sees the alert on opening th
 
     await sender.click('#cancelAlertBtn');
     await sender.locator('#toast', { hasText: 'Alert cancelled' }).waitFor();
-    assert.match(pushesTo(endpoint).at(-1).title, /cancelled/i);
+    assert.match(pushesTo(endpoint).at(-1).title, /over/i);
 });
 
 test('the sender gets a push when someone is coming', async t => {

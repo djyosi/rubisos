@@ -72,6 +72,7 @@ test('the helper sees the details the sender typed, as plain text', async t => {
     await helper.locator('#incomingAlertModal.active #alertDetails', { hasText: 'Stuck in the lift <b>floor 3</b>' }).waitFor();
     await sender.click('#cancelAlertBtn');
     await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
+    await sender.locator('#activeAlertSection').waitFor({ state: 'hidden' }); // the page moves when it goes
 
     await sender.click('#sosBtn', { force: true }); // the next alert starts empty
     assert.equal(await sender.inputValue('#alertDescription'), '');

@@ -740,6 +740,11 @@
         </div>
         <button class="btn btn-secondary" id="homeTestSirenBtn" onclick="testSiren()">🔊 Test the Siren</button>
 
+        <div id="toldCard" class="stat-card" style="display: none; margin-top: 20px; text-align: left;">
+            <p id="toldTitle" style="font-weight: 600; margin-bottom: 10px;"></p>
+            <div id="toldList"></div>
+            <button class="btn btn-secondary" id="toldCloseBtn" style="margin-top: 10px;">Close</button>
+        </div>
         <div id="activeAlertSection" style="display: none;">
             <h3 style="margin: 20px 0 10px;">Your Active Alert</h3>
             <p id="alertQuestion" style="display: none; margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
@@ -1040,6 +1045,15 @@
     </div>
 
     <!-- INCOMING ALERT MODAL -->
+    <div class="alert-modal" id="alertOverModal">
+        <div class="alert-content" style="border-color: #44ff44; text-align: center;">
+            <div class="alert-icon" style="font-size: 48px;">✅</div>
+            <h2 id="alertOverTitle" style="margin: 10px 0; overflow-wrap: anywhere;"></h2>
+            <p id="alertOverMessage" style="margin-bottom: 20px; font-size: 18px;"></p>
+            <a class="btn btn-secondary" id="alertOverCall" style="display: none; text-decoration: none;"></a>
+            <button class="btn btn-success" id="alertOverOk">OK</button>
+        </div>
+    </div>
     <div class="alert-modal" id="incomingAlertModal">
         <div class="alert-content">
             <div class="alert-header">
@@ -1231,6 +1245,11 @@
             document.getElementById('safeBtn').addEventListener('click', () => finishAlert('safe', 'Good to hear you are safe'));
             document.getElementById('moreHelpBtn').addEventListener('click', handleMoreHelp);
             document.getElementById('endAlertBtn').addEventListener('click', handleEndAlert);
+            document.getElementById('alertOverOk').addEventListener('click', confirmAlertOver);
+            document.getElementById('toldCloseBtn').addEventListener('click', () => {
+                socket.emit('close-who-knows', { alertId: whoKnowsAlertId });
+                showWhoKnows(null);
+            });
 
             // Mark arrived
             document.getElementById('markArrivedBtn').addEventListener('click', handleMarkArrived);
@@ -1265,6 +1284,8 @@
                     if (data.activeAlert) showActiveAlert(data.activeAlert);
                     else hideActiveAlert();
                     setJourney(data.journey);
+                    showWhoKnows(data.whoKnows);
+                    showAlertOver(data.alertOver);
                     // An alert that arrived while the app was closed
                     // The open request may have been answered by enough others meanwhile
                     if (incomingAlertData && incomingAlertData.alertId !== data.pendingAlert?.alertId) closeModal('incomingAlertModal');
@@ -1303,6 +1324,7 @@
 
             // A helper ended the alert too early
             socket.on('alert-reopened', ({ message, journey }) => {
+                showAlertOver(null);
                 setJourney(journey);
                 showToast(message, 'error', 10000);
             });
@@ -1387,14 +1409,16 @@
                 }
             });
 
-            // The alert is over
-            socket.on('alert-cancelled', ({ alertId, message }) => {
+            // The alert we were helping with is over
+            socket.on('alert-over', showAlertOver);
+
+            // A helper has read that our alert is over
+            socket.on('who-knows', showWhoKnows);
+
+            // An alert we did not answer is over
+            socket.on('alert-cancelled', ({ alertId }) => {
                 if (incomingAlertData && incomingAlertData.alertId === alertId) {
                     closeModal('incomingAlertModal');
-                }
-                if (respondingAlertId === alertId) {
-                    setJourney(null);
-                    showToast(message, 'success', 6000);
                 }
             });
         }
@@ -1674,6 +1698,7 @@
                 return;
             }
 
+            showWhoKnows(null); // about an earlier alert
             showActiveAlert({ alertId: result.alertId, responders: [] });
             // Start afresh next time
             selectedAlertType = null;
@@ -1751,7 +1776,57 @@
                 return;
             }
             hideActiveAlert();
+            showWhoKnows(result.whoKnows);
             showToast(thanks, 'success');
+        }
+
+        // Tells a helper that they are no longer needed, until they confirm it. null: nothing to tell.
+        let alertOver = null;
+        function showAlertOver(news) {
+            const isNew = news && news.alertId !== alertOver?.alertId;
+            alertOver = news;
+            if (!news) {
+                closeModal('alertOverModal');
+                return;
+            }
+            if (respondingAlertId === news.alertId) setJourney(null);
+            document.getElementById('alertOverTitle').textContent = news.title;
+            document.getElementById('alertOverMessage').textContent = news.message;
+            const call = document.getElementById('alertOverCall');
+            call.style.display = news.senderPhone ? 'block' : 'none';
+            call.textContent = `📞 Call ${news.senderPhone}`;
+            call.href = `tel:${news.senderPhone}`;
+            document.getElementById('alertOverModal').classList.add('active');
+            if (isNew) playChime();
+        }
+
+        async function confirmAlertOver() {
+            const { alertId } = alertOver;
+            closeModal('alertOverModal');
+            // Without an answer the message comes back at the next connection
+            const result = await request('read-alert-over', { alertId });
+            if (alertOver?.alertId === alertId) showAlertOver(result ? result.alertOver : null);
+        }
+
+        // After our alert ended: which helpers know that they can turn back
+        let whoKnowsAlertId = null;
+        function showWhoKnows(data) {
+            whoKnowsAlertId = data ? data.alertId : null;
+            document.getElementById('toldCard').style.display = data ? 'block' : 'none';
+            if (!data) return;
+            document.getElementById('toldTitle').textContent = {
+                safe: '✅ These helpers were told you are safe:',
+                'false-alarm': '✅ These helpers were told it was a false alarm:',
+                ended: '✅ These helpers were told the alert is over:'
+            }[data.reason];
+            document.getElementById('toldList').innerHTML = data.helpers.map(({ name, phone, knowsEnd }) => `
+                <p style="display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px;">
+                    <span style="overflow-wrap: anywhere;">${escapeHtml(name)}<br>
+                        <a href="tel:${escapeHtml(phone)}" style="color: #44ff44; font-size: 14px;">📞 ${escapeHtml(phone)}</a>
+                    </span>
+                    <span style="white-space: nowrap;">${knowsEnd ? '👍 Has read it' : '⏳ Not seen yet'}</span>
+                </p>
+            `).join('');
         }
 
         // We still need help. The answer to "do you still need help?" does not call extra people.
@@ -1774,6 +1849,7 @@
                 showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
                 return;
             }
+            setJourney(null);
             showToast('The alert is over. Thank you for helping!', 'success', 6000);
         }
 
@@ -2039,6 +2115,9 @@
             currentAlertId = null;
             incomingAlertData = null;
             setJourney(null);
+            showAlertOver(null);
+            showWhoKnows(null);
+            hideActiveAlert();
             notifications = [];
             activeLiveAlerts = [];
             myResponses.clear();

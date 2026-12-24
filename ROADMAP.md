@@ -17,6 +17,9 @@ Today a helper only gets the position from the moment SOS was pressed.
 Limits of the web app: GPS is good to about 5-10 m outdoors and worse indoors, and both phones need
 rubiSOS open on the screen.
 
+### Secret "I'm not really safe" signal
+- [ ] Someone who is forced to end their alert can warn the helpers without it showing on their screen
+
 ## Next phase: App Store app
 
 - [ ] Install rubiSOS from the App Store as a real app
