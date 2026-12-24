@@ -118,5 +118,14 @@ See [ROADMAP.md](ROADMAP.md) for what is planned next.
 2. If nobody says they are coming within a minute, it goes to people within 3 km.
    With nobody within 1 km, this happens immediately.
 
+3. Once 3 people are coming, or someone has arrived, nobody else is asked and the other phones
+   are told that enough people are helping. The caller can still ask for more help, and if
+   everyone drops out, people are asked again.
+
+An alert ends when the caller says they are safe or that it was a false alarm, or when a helper
+who has arrived ends it (the caller can reopen it). It never ends by itself: after an hour the
+caller is asked whether they still need help, and after 5 minutes without an answer the helpers
+are told.
+
 People whose location is unknown are included in the second step. The distances and the
 delay are set at the top of the alert code in `server/index.js`.

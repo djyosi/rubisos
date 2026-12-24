@@ -212,6 +212,7 @@ function viewIncidentDetail(alertId) {
     `;
     
     const hasResponded = myResponses.has(alertId);
+    document.getElementById('incidentEnough').style.display = hasResponded || alert.needsHelpers ? 'none' : 'block';
     if (hasResponded) {
         const response = myResponses.get(alertId);
         if (response !== 'decline') {
@@ -228,7 +229,7 @@ function viewIncidentDetail(alertId) {
             document.getElementById('incidentDeclined').style.display = 'block';
         }
     } else {
-        document.getElementById('incidentResponseButtons').style.display = 'block';
+        document.getElementById('incidentResponseButtons').style.display = alert.needsHelpers ? 'block' : 'none';
         document.getElementById('incidentMyResponse').style.display = 'none';
         document.getElementById('incidentDeclined').style.display = 'none';
     }

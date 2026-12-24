@@ -742,10 +742,13 @@
 
         <div id="activeAlertSection" style="display: none;">
             <h3 style="margin: 20px 0 10px;">Your Active Alert</h3>
+            <p id="alertQuestion" style="display: none; margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
             <div class="responders-list" id="respondersList">
                 <!-- Responders will be added here -->
             </div>
-            <button class="btn btn-secondary" id="cancelAlertBtn" style="margin-top: 10px;">Cancel Alert</button>
+            <button class="btn btn-success" id="safeBtn" style="margin-top: 10px;">✅ I'm Safe Now</button>
+            <button class="btn btn-secondary" id="moreHelpBtn" style="display: none; color: #ff4444;"></button>
+            <button class="btn btn-secondary" id="cancelAlertBtn">False Alarm</button>
         </div>
     </div>
 
@@ -892,6 +895,7 @@
         <div id="incidentResponseSection" style="margin-top: 20px;">
             <h3 style="margin-bottom: 15px; color: #ff4444;">Your Response</h3>
             
+            <p id="incidentEnough" style="display: none; color: #44ff44;">✅ Enough people are helping, thank you</p>
             <div id="incidentResponseButtons">
                 <button class="btn btn-success" onclick="respondToIncident('attending')" style="margin-bottom: 10px;">
                     ✅ I'm Attending
@@ -1117,6 +1121,7 @@
 
             <button class="btn btn-success" id="markArrivedBtn" style="margin-top: 20px;">✅ I've Arrived</button>
             <button class="btn btn-secondary" id="withdrawBtn" style="color: #ff4444;" onclick="withdraw(respondingAlertId)">❌ I Can't Come Anymore</button>
+            <button class="btn btn-success" id="endAlertBtn" style="display: none; margin-top: 20px;">✅ They're Safe: End the Alert</button>
             <button class="btn btn-secondary" id="closeNavigationBtn" onclick="closeModal('navigationModal')">Close</button>
         </div>
     </div>
@@ -1131,6 +1136,7 @@
         let currentLocation = null;
         let selectedAlertType = null;
         let currentAlertId = null;
+        let alertQuestion = null; // What our own alert asks us: 'arrived', 'still', 'ended' or null
         let incomingAlertData = null;
         let journey = null; // Whom we are on our way to, as the server describes it
         let respondingAlertId = null; // The alert of that journey
@@ -1221,7 +1227,10 @@
             });
 
             // Cancel alert
-            document.getElementById('cancelAlertBtn').addEventListener('click', handleCancelAlert);
+            document.getElementById('cancelAlertBtn').addEventListener('click', () => finishAlert('false-alarm', 'Alert cancelled'));
+            document.getElementById('safeBtn').addEventListener('click', () => finishAlert('safe', 'Good to hear you are safe'));
+            document.getElementById('moreHelpBtn').addEventListener('click', handleMoreHelp);
+            document.getElementById('endAlertBtn').addEventListener('click', handleEndAlert);
 
             // Mark arrived
             document.getElementById('markArrivedBtn').addEventListener('click', handleMarkArrived);
@@ -1254,8 +1263,11 @@
                     document.getElementById('nearbyCount').textContent = `${data.nearbyCount} helpers nearby`;
                     // Also after a break in the connection: people may have answered meanwhile
                     if (data.activeAlert) showActiveAlert(data.activeAlert);
+                    else hideActiveAlert();
                     setJourney(data.journey);
                     // An alert that arrived while the app was closed
+                    // The open request may have been answered by enough others meanwhile
+                    if (incomingAlertData && incomingAlertData.alertId !== data.pendingAlert?.alertId) closeModal('incomingAlertModal');
                     const isOpen = document.getElementById('incomingAlertModal').classList.contains('active');
                     if (data.pendingAlert && !isOpen && !myResponses.has(data.pendingAlert.alertId)) {
                         receiveAlert(data.pendingAlert);
@@ -1264,7 +1276,36 @@
             });
 
             // Incoming alert
-            socket.on('incoming-alert', receiveAlert);
+            socket.on('incoming-alert', (data) => {
+                // Those who said they can't help are not asked again
+                if (myResponses.get(data.alertId) !== 'decline') receiveAlert(data);
+            });
+
+            // Enough people are helping, so we don't have to
+            socket.on('alert-enough', ({ alertId, message }) => {
+                if (incomingAlertData?.alertId === alertId && document.getElementById('incomingAlertModal').classList.contains('active')) {
+                    closeModal('incomingAlertModal');
+                    showToast(message, 'success', 6000);
+                }
+            });
+
+            // Something changed about our own alert
+            socket.on('alert-state', (state) => {
+                if (state.alertId === currentAlertId) showActiveAlert(state);
+            });
+
+            // The person we are helping does not answer
+            socket.on('alert-unanswered', ({ message }) => {
+                showToast(message, 'error', 10000);
+                addNotification({ type: 'response', title: '⚠️ No Answer', message, timestamp: new Date() });
+                updateBadge('notificationBadge');
+            });
+
+            // A helper ended the alert too early
+            socket.on('alert-reopened', ({ message, journey }) => {
+                setJourney(journey);
+                showToast(message, 'error', 10000);
+            });
 
             // Help is coming
             socket.on('help-coming', (data) => {
@@ -1346,14 +1387,14 @@
                 }
             });
 
-            // Alert cancelled
-            socket.on('alert-cancelled', ({ alertId }) => {
+            // The alert is over
+            socket.on('alert-cancelled', ({ alertId, message }) => {
                 if (incomingAlertData && incomingAlertData.alertId === alertId) {
                     closeModal('incomingAlertModal');
                 }
                 if (respondingAlertId === alertId) {
                     setJourney(null);
-                    showToast('The alert you were responding to was cancelled', 'error');
+                    showToast(message, 'success', 6000);
                 }
             });
         }
@@ -1652,11 +1693,31 @@
             showToast(`${reason} Call emergency services.`, 'error', 10000);
         }
 
-        function showActiveAlert({ alertId, responders }) {
+        function showActiveAlert({ alertId, responders, question = null, endedBy, canAskMore = false }) {
             currentAlertId = alertId;
             document.getElementById('respondersList').innerHTML = '';
             responders.forEach(showResponder);
+
+            alertQuestion = question;
+            const questionBox = document.getElementById('alertQuestion');
+            questionBox.textContent = {
+                arrived: '📍 Help has arrived. Are you safe now?',
+                still: '❓ Do you still need help?',
+                ended: `${endedBy} ended your alert. Are you safe?`
+            }[question] || '';
+            questionBox.style.display = question ? 'block' : 'none';
+
+            const moreHelpBtn = document.getElementById('moreHelpBtn');
+            const isMore = canAskMore && question !== 'ended' && question !== 'still';
+            moreHelpBtn.textContent = isMore ? '🆘 I Still Need More Help' : '🆘 I Still Need Help';
+            moreHelpBtn.style.display = canAskMore || question ? 'block' : 'none';
+            document.getElementById('cancelAlertBtn').style.display = question === 'ended' ? 'none' : 'block';
             document.getElementById('activeAlertSection').style.display = 'block';
+        }
+
+        function hideActiveAlert() {
+            currentAlertId = null;
+            document.getElementById('activeAlertSection').style.display = 'none';
         }
 
         // Tells the server we are coming. Resolves with the trip details, or null if it was refused.
@@ -1680,18 +1741,40 @@
             await respondToAlert(alertId);
         }
 
-        // Handle cancel alert
-        async function handleCancelAlert() {
+        // We no longer need help: reason is 'safe' or 'false-alarm'
+        async function finishAlert(reason, thanks) {
             if (!currentAlertId) return;
 
-            const result = await request('cancel-alert', { alertId: currentAlertId });
+            const result = await request('cancel-alert', { alertId: currentAlertId, reason });
             if (!result || !result.success) {
                 showToast('Could not cancel: your alert is still active. Please try again.', 'error');
                 return;
             }
-            currentAlertId = null;
-            document.getElementById('activeAlertSection').style.display = 'none';
-            showToast('Alert cancelled', 'success');
+            hideActiveAlert();
+            showToast(thanks, 'success');
+        }
+
+        // We still need help. The answer to "do you still need help?" does not call extra people.
+        async function handleMoreHelp() {
+            const event = alertQuestion === 'ended' ? 'reopen-alert' : 'still-need-help';
+            const result = await request(event, { alertId: currentAlertId, more: alertQuestion !== 'still' });
+            if (!result || !result.success) {
+                showToast('Could not reach the server. Please try again, or call emergency services.', 'error', 10000);
+                return;
+            }
+            const count = result.helpersNotified;
+            showToast(count > 0 ? `${count} helper${count === 1 ? '' : 's'} alerted` : 'Your alert stays active', 'success');
+        }
+
+        // We are with the person who needed help, and they are safe
+        async function handleEndAlert() {
+            if (!respondingAlertId || !confirm(`Is ${journey.senderName} safe? This ends the alert for everyone.`)) return;
+            const result = await request('end-alert', { alertId: respondingAlertId });
+            if (!result || !result.success) {
+                showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
+                return;
+            }
+            showToast('The alert is over. Thank you for helping!', 'success', 6000);
         }
 
         // Tells the person who needs help that we are there. Resolves with true once they will be told.
@@ -1807,6 +1890,7 @@
 
             document.getElementById('markArrivedBtn').style.display = hasArrived ? 'none' : 'block';
             document.getElementById('withdrawBtn').style.display = hasArrived ? 'none' : 'block';
+            document.getElementById('endAlertBtn').style.display = hasArrived ? 'block' : 'none';
         }
 
         function openJourney() {

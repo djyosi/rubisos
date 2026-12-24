@@ -45,7 +45,13 @@ const settings = new Map(); // 'pushKeys' -> the key pair for push messages
 const storage = createStorage({ users: inMemoryUsers, alerts: inMemoryAlerts, sessions, settings }, {
     onLoad(kind, value) {
         if (kind === 'users') Object.assign(value, { isOnline: false, socketId: null });
-        if (kind === 'alerts') scheduleWidening(value);
+        if (kind === 'alerts') {
+            // Alerts from before there was a limit
+            value.helpersWanted = value.helpersWanted || ENOUGH_HELPERS;
+            value.arrivalIsEnough = value.arrivalIsEnough ?? true;
+            scheduleWidening(value);
+            scheduleCheck(value);
+        }
     }
 });
 
@@ -92,6 +98,11 @@ const NEAR_KM = 1;
 const WIDE_KM = 3;
 const ALMOST_THERE_KM = 0.3;
 const WIDEN_AFTER_MS = (Number(process.env.WIDEN_AFTER_SECONDS) || 60) * 1000;
+const ENOUGH_HELPERS = 3;
+// An alert never ends by itself. After this time its sender is asked whether they still need help,
+const CHECK_AFTER_MS = (Number(process.env.CHECK_AFTER_SECONDS) || 60 * 60) * 1000;
+// and without an answer the helpers are told.
+const ANSWER_WITHIN_MS = (Number(process.env.ANSWER_WITHIN_SECONDS) || 5 * 60) * 1000;
 
 // The text of a push message to helpers
 function describeNeed(alert, distance) {
@@ -134,7 +145,7 @@ function alertHelpers(alert, radiusKm) {
 
 // Also after a restart, when part of the waiting time has passed
 function scheduleWidening(alert) {
-    if (alert.status !== 'active' || alert.radiusKm === WIDE_KM || alert.expiresAt < new Date()) return;
+    if (alert.status !== 'active' || alert.radiusKm === WIDE_KM) return;
     // At least a few seconds, so that helpers can reconnect after a restart
     const wait = Math.max(alert.createdAt.getTime() + WIDEN_AFTER_MS - Date.now(), 3000);
     setTimeout(() => widenAlert(inMemoryAlerts.get(alert.alertId)), wait).unref();
@@ -147,6 +158,130 @@ function widenAlert(alert) {
     console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
     const sender = inMemoryUsers.get(alert.senderPhone);
     if (sender?.socketId) io.to(sender.socketId).emit('alert-widened', { alertId: alert.alertId, helpersNotified });
+}
+
+// Whether more people may still join
+function needsHelpers(alert) {
+    const isEnough = alert.responders.length >= alert.helpersWanted
+        || (alert.arrivalIsEnough && alert.responders.some(r => r.status === 'arrived'));
+    return alert.status === 'active' && !isEnough;
+}
+
+// Sends an event to one user, if their app is open
+function emitTo(phone, event, payload) {
+    const user = inMemoryUsers.get(phone);
+    if (user?.socketId) io.to(user.socketId).emit(event, payload);
+}
+
+// People who were alerted and have not said whether they come
+function findUndecided(alert) {
+    return [...new Set(alert.recipients.map(r => r.phone))]
+        .filter(phone => !alert.withdrawn.includes(phone) && !alert.responders.some(r => r.phone === phone));
+}
+
+// Once enough people are helping, the others can put their phones away
+function announceEnough(alert) {
+    if (alert.status !== 'active' || needsHelpers(alert)) return;
+    const message = 'Enough people are helping, thank you';
+    findUndecided(alert).forEach(phone => {
+        emitTo(phone, 'alert-enough', { alertId: alert.alertId, message });
+        if (alert.toldEnough) return; // one push message about it is plenty
+        push.pushTo(inMemoryUsers.get(phone), { title: '✅ Help is there', body: `${message}.`, alertId: alert.alertId });
+    });
+    alert.toldEnough = true;
+}
+
+// Asks everyone in the wider area, also those who were asked before. Returns how many were asked.
+function askEveryone(alert) {
+    const undecided = findUndecided(alert);
+    undecided.forEach(phone => {
+        const helper = inMemoryUsers.get(phone);
+        if (!helper) return;
+        emitTo(phone, 'incoming-alert', describeRequest(alert, helper));
+        push.pushTo(helper, { title: '🆘 Help is still needed', body: describeNeed(alert), alertId: alert.alertId });
+    });
+    alert.toldEnough = false;
+    return undecided.length + alertHelpers(alert, WIDE_KM);
+}
+
+function askForMore(alert) {
+    alert.helpersWanted = alert.responders.length + ENOUGH_HELPERS;
+    alert.arrivalIsEnough = false;
+    return askEveryone(alert);
+}
+
+// What the sender sees about their own alert, and the question we have for them:
+// 'arrived' (are you safe now?), 'still' (do you still need help?), 'ended' (a helper ended it) or null
+function describeOwnAlert(alert) {
+    let question = null;
+    if (alert.endedBy) question = 'ended';
+    else if (alert.isAsking || alert.isUnanswered) question = 'still';
+    else if (alert.arrivalIsEnough && alert.responders.some(r => r.status === 'arrived')) question = 'arrived';
+    return {
+        alertId: alert.alertId,
+        responders: alert.responders.map(describeResponder),
+        question,
+        endedBy: alert.endedBy || null,
+        canAskMore: !needsHelpers(alert)
+    };
+}
+
+const updateSender = (alert) => emitTo(alert.senderPhone, 'alert-state', describeOwnAlert(alert));
+
+// The alert goes on, and its sender is asked again later
+function keepGoing(alert) {
+    alert.expiresAt = new Date(Date.now() + CHECK_AFTER_MS);
+    alert.isAsking = false;
+    scheduleCheck(alert);
+}
+
+function scheduleCheck(alert) {
+    if (alert.status !== 'active') return;
+    const { alertId, isAsking = false } = alert;
+    const expiresAt = alert.expiresAt.getTime();
+    const due = expiresAt + (isAsking ? ANSWER_WITHIN_MS : 0);
+    setTimeout(() => {
+        const current = inMemoryAlerts.get(alertId);
+        // Something else may have happened meanwhile, with a check of its own
+        const isSame = current.expiresAt.getTime() === expiresAt && Boolean(current.isAsking) === isAsking;
+        if (current.status === 'active' && isSame) checkSender(current);
+    }, Math.max(due - Date.now(), 3000)).unref(); // people reconnect first after a restart
+}
+
+function checkSender(alert) {
+    if (!alert.isAsking) {
+        alert.isAsking = true;
+        updateSender(alert);
+        push.pushTo(inMemoryUsers.get(alert.senderPhone), {
+            title: '❓ Do you still need help?', body: 'Open rubiSOS and tell us how you are.', alertId: alert.alertId
+        });
+        scheduleCheck(alert);
+        return;
+    }
+
+    // Silence can be a bad sign. The helpers are told once; the question stays on the sender's screen.
+    if (!alert.isUnanswered) {
+        alert.isUnanswered = true;
+        console.log(`❓ No answer from the sender of alert ${alert.alertId}`);
+        const message = `${alert.senderName} has not answered. Please check on them, or call emergency services.`;
+        alert.responders.forEach(({ phone }) => {
+            emitTo(phone, 'alert-unanswered', { alertId: alert.alertId, message });
+            push.pushTo(inMemoryUsers.get(phone), { title: '⚠️ No answer', body: message, alertId: alert.alertId });
+        });
+        if (alert.responders.length === 0) askEveryone(alert);
+    }
+    keepGoing(alert);
+}
+
+// Tells everyone who was alerted, except the person who ended it
+function endAlert(alert, status, { title, message, by }) {
+    alert.status = status;
+    alert.isAsking = false;
+    alert.isUnanswered = false;
+    notifyHelpers(alert, 'alert-cancelled', { alertId: alert.alertId, message });
+    new Set(alert.recipients.map(r => r.phone)).forEach(phone => {
+        if (phone !== by) push.pushTo(inMemoryUsers.get(phone), { title, body: message, alertId: alert.alertId });
+    });
 }
 
 // Alerts are visible to the sender, to everyone alerted, and to users within the distance it has reached
@@ -237,7 +372,7 @@ function describeJourney(alert, helper) {
 // The latest alert this user is on their way to
 function findJourney(helper) {
     const alert = Array.from(inMemoryAlerts.values())
-        .filter(a => a.status === 'active' && a.expiresAt > new Date()
+        .filter(a => a.status === 'active'
             && a.responders.some(r => r.phone === helper.phone))
         .pop();
     return alert ? describeJourney(alert, helper) : null;
@@ -246,7 +381,7 @@ function findJourney(helper) {
 // The latest alert still waiting for this helper's answer
 function findPendingAlert(helper) {
     return Array.from(inMemoryAlerts.values())
-        .filter(a => a.status === 'active' && a.expiresAt > new Date()
+        .filter(a => needsHelpers(a)
             && a.recipients.some(r => r.phone === helper.phone)
             && !a.responders.some(r => r.phone === helper.phone)
             && !a.withdrawn.includes(helper.phone))
@@ -261,6 +396,7 @@ function describeAlert(alert, viewer) {
         alertId: alert.alertId,
         type: alert.type,
         status: alert.status,
+        needsHelpers: needsHelpers(alert),
         senderName: alert.senderName,
         ...((isSender || isResponder) && { senderPhone: alert.senderPhone }),
         location: alert.location,
@@ -444,7 +580,7 @@ io.on('connection', (socket) => {
             
             // Lets the sender pick their alert back up (and cancel it) after a reload
             const ownAlert = Array.from(inMemoryAlerts.values())
-                .filter(a => a.status === 'active' && a.senderPhone === phone)
+                .filter(a => (a.status === 'active' || a.endedBy) && a.senderPhone === phone)
                 .pop();
 
             const pendingAlert = findPendingAlert(user);
@@ -455,10 +591,7 @@ io.on('connection', (socket) => {
                 nearbyCount,
                 pendingAlert: pendingAlert ? describeRequest(pendingAlert, user) : null,
                 journey: findJourney(user),
-                activeAlert: ownAlert ? {
-                    alertId: ownAlert.alertId,
-                    responders: ownAlert.responders.map(describeResponder)
-                } : null
+                activeAlert: ownAlert ? describeOwnAlert(ownAlert) : null
             });
         } catch (error) {
             console.error('Registration error:', error);
@@ -515,10 +648,12 @@ io.on('connection', (socket) => {
                 },
                 description: cleanText(data.description, 1000),
                 createdAt: new Date(),
-                expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+                expiresAt: new Date(Date.now() + CHECK_AFTER_MS), // when to ask whether help is still needed
                 status: 'active',
                 recipients: [],
                 responders: [],
+                helpersWanted: ENOUGH_HELPERS,
+                arrivalIsEnough: true, // until the sender asks for more help
                 withdrawn: [], // phones of people who accepted and then could not come
                 totalNotified: 0
             };
@@ -533,6 +668,7 @@ io.on('connection', (socket) => {
             } else {
                 scheduleWidening(alert);
             }
+            scheduleCheck(alert);
             const notifiedCount = alert.recipients.length;
             sender.alertsSent = (sender.alertsSent || 0) + 1;
             
@@ -550,7 +686,7 @@ io.on('connection', (socket) => {
                 alert.location.address = found;
                 alert.streetAddress = found;
                 notifyHelpers(alert, 'alert-address', { alertId, address: found });
-                if (alert.status !== 'active') return;
+                if (!needsHelpers(alert)) return;
                 new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
                     title: '🆘 SOS alert', body: describeNeed(alert), alertId
                 }));
@@ -578,10 +714,14 @@ io.on('connection', (socket) => {
                 return;
             }
 
-            const { km, distance, eta } = GeoService.describeTrip(responder.currentLocation, alert.location);
-
             // The same alert can be accepted from the pop-up and from Live Alerts
             const alreadyResponding = alert.responders.some(r => r.phone === responder.phone);
+            if (!alreadyResponding && !needsHelpers(alert)) {
+                reply(ack, 'response-error', { success: false, error: 'Enough people are already helping, thank you' });
+                return;
+            }
+
+            const { km, distance, eta } = GeoService.describeTrip(responder.currentLocation, alert.location);
             if (!alreadyResponding) {
                 alert.responders.push({
                     userId: responder.id,
@@ -608,6 +748,8 @@ io.on('connection', (socket) => {
             }
 
             reply(ack, 'navigation-data', { success: true, ...describeJourney(alert, responder) });
+            announceEnough(alert);
+            updateSender(alert);
 
             console.log(`🚗 ${responder.id} is responding to alert ${alertId}`);
         } catch (error) {
@@ -633,7 +775,8 @@ io.on('connection', (socket) => {
 
             const remaining = alert.responders.length;
             // Time was lost, so ask everyone in the wider area now
-            const added = remaining === 0 ? alertHelpers(alert, WIDE_KM) : 0;
+            let added = 0;
+            if (remaining === 0) added = alert.toldEnough ? askEveryone(alert) : alertHelpers(alert, WIDE_KM);
             const people = (count) => `${count} ${count === 1 ? 'helper' : 'helpers'}`;
             let message = `${responder.name} can no longer come. `;
             if (remaining > 0) message += `${people(remaining)} ${remaining === 1 ? 'is' : 'are'} still coming.`;
@@ -646,6 +789,7 @@ io.on('connection', (socket) => {
             }
             push.pushTo(sender, { title: '⚠️ A helper can no longer come', body: message, alertId });
 
+            updateSender(alert);
             reply(ack, 'response-withdrawn', { success: true, alertId });
             console.log(`↩️ ${responder.userId} can no longer come to alert ${alertId}`);
         } catch (error) {
@@ -671,6 +815,11 @@ io.on('connection', (socket) => {
                 return;
             }
 
+            if (alert.status !== 'active') {
+                reply(ack, 'response-error', { success: false, error: 'This alert is no longer active' });
+                return;
+            }
+
             if (responder.status !== 'arrived') {
                 responder.status = 'arrived';
                 responder.arrivedAt = new Date();
@@ -684,6 +833,8 @@ io.on('connection', (socket) => {
                     body: `${responder.name} has arrived. Phone: ${responder.phone}`,
                     alertId
                 });
+                announceEnough(alert);
+                updateSender(alert);
                 console.log(`🎉 ${responder.userId} arrived at alert ${alertId}`);
             }
 
@@ -694,26 +845,103 @@ io.on('connection', (socket) => {
         }
     });
 
-    // Cancel alert
-    socket.on('cancel-alert', (data, ack) => {
-        try {
-            const { alertId } = data || {};
-            const alert = inMemoryAlerts.get(alertId);
+    // Finds the user's own alert, or answers that there is none
+    function findOwnAlert(data, ack, isAllowed) {
+        const alert = inMemoryAlerts.get(data?.alertId);
+        if (alert && alert.senderPhone === socket.userPhone && isAllowed(alert)) return alert;
+        reply(ack, 'alert-error', { success: false, error: 'Alert not found' });
+        return null;
+    }
 
-            if (!alert || alert.senderPhone !== socket.userPhone) {
-                reply(ack, 'alert-error', { success: false, error: 'Alert not found' });
+    // The sender still needs help. With "more", people are asked to come in addition to those already helping.
+    socket.on('still-need-help', (data, ack) => {
+        try {
+            const alert = findOwnAlert(data, ack, a => a.status === 'active');
+            if (!alert) return;
+            alert.isUnanswered = false;
+            keepGoing(alert);
+            const isAsked = data.more === true || alert.responders.length === 0;
+            const helpersNotified = isAsked ? askForMore(alert) : 0;
+            updateSender(alert);
+            reply(ack, 'help-continues', { success: true, alertId: alert.alertId, helpersNotified });
+            console.log(`🆘 Alert ${alert.alertId} goes on: ${helpersNotified} users asked`);
+        } catch (error) {
+            console.error('Still need help error:', error);
+            reply(ack, 'alert-error', { success: false, error: error.message });
+        }
+    });
+
+    // A helper who is there can end the alert: the sender may not be able to
+    socket.on('end-alert', (data, ack) => {
+        try {
+            const alert = inMemoryAlerts.get(data?.alertId);
+            const helper = alert?.responders.find(r => r.phone === socket.userPhone);
+            if (!helper || alert.status !== 'active' || helper.status !== 'arrived') {
+                reply(ack, 'response-error', { success: false, error: 'Only a helper who has arrived can end the alert' });
                 return;
             }
+            alert.endedBy = helper.name;
+            endAlert(alert, 'resolved', {
+                title: '✅ The alert is over', message: `${helper.name} is with ${alert.senderName} and ended the alert.`, by: helper.phone
+            });
+            updateSender(alert);
+            push.pushTo(inMemoryUsers.get(alert.senderPhone), {
+                title: `✅ ${helper.name} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.', alertId: alert.alertId
+            });
+            reply(ack, 'alert-ended', { success: true, alertId: alert.alertId });
+            console.log(`✅ Alert ${alert.alertId} ended by ${helper.userId}`);
+        } catch (error) {
+            console.error('End alert error:', error);
+            reply(ack, 'response-error', { success: false, error: error.message });
+        }
+    });
 
-            alert.status = 'cancelled';
+    // The sender still needs help after a helper ended the alert
+    socket.on('reopen-alert', (data, ack) => {
+        try {
+            const alert = findOwnAlert(data, ack, a => a.endedBy);
+            if (!alert) return;
+            alert.status = 'active';
+            alert.endedBy = null;
+            keepGoing(alert);
+            const helpersNotified = askForMore(alert);
+            alert.responders.forEach(({ phone }) => {
+                const helper = inMemoryUsers.get(phone);
+                if (!helper) return;
+                const message = `${alert.senderName} still needs help!`;
+                emitTo(phone, 'alert-reopened', { message, journey: describeJourney(alert, helper) });
+                push.pushTo(helper, { title: '🆘 Help is still needed', body: message, alertId: alert.alertId });
+            });
+            updateSender(alert);
+            reply(ack, 'help-continues', { success: true, alertId: alert.alertId, helpersNotified });
+            console.log(`🆘 Alert ${alert.alertId} reopened`);
+        } catch (error) {
+            console.error('Reopen error:', error);
+            reply(ack, 'alert-error', { success: false, error: error.message });
+        }
+    });
 
-            notifyHelpers(alert, 'alert-cancelled', { alertId });
-            new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
-                title: 'Alert cancelled', body: `${alert.senderName} no longer needs help.`, alertId
-            }));
+    // The sender ends the alert: they are safe, or it was a false alarm
+    socket.on('cancel-alert', (data, ack) => {
+        try {
+            const alert = findOwnAlert(data, ack, a => a.status === 'active' || a.endedBy);
+            if (!alert) return;
+            const { alertId } = alert;
+
+            if (alert.endedBy) {
+                alert.endedBy = null; // the helpers already know that it is over
+            } else if (data.reason === 'safe') {
+                endAlert(alert, 'resolved', {
+                    title: '✅ The alert is over', message: `${alert.senderName} is safe now. Thank you!`
+                });
+            } else {
+                endAlert(alert, 'cancelled', {
+                    title: 'Alert cancelled', message: `The alert was cancelled: ${alert.senderName} no longer needs help.`
+                });
+            }
 
             reply(ack, 'alert-cancelled-confirmed', { success: true, alertId });
-            console.log(`❌ Alert ${alertId} cancelled`);
+            console.log(`❌ Alert ${alertId} ended by its sender`);
         } catch (error) {
             console.error('Cancel alert error:', error);
             reply(ack, 'alert-error', { success: false, error: error.message });
