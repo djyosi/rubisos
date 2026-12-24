@@ -604,7 +604,9 @@ app.get('/api/alerts/all-active', (req, res) => {
 });
 
 // Other routes
-app.use('/api', createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAlerts, describeUser, findNearby, cleanText }));
+const account = createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAlerts, describeUser, findNearby, cleanText });
+app.use('/api/users', account.users);
+app.use('/api/alerts', account.alerts);
 
 // ============ SOCKET.IO ============
 

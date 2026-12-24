@@ -36,7 +36,11 @@ async function startServer(env = {}) {
     child.once('exit', () => { exited = true; });
     for (let i = 0; ; i++) {
         if (exited) throw new Error('The server stopped while starting');
-        try { await fetch(`${url}/api/health`); break; } catch (error) {
+        try {
+            const { status } = await fetch(`${url}/api/health`);
+            if (status !== 200) throw new Error(`The health check answers ${status}`); // it would not go live
+            break;
+        } catch (error) {
             if (i > 50) throw error;
             await new Promise(r => setTimeout(r, 100));
         }

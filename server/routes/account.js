@@ -5,17 +5,20 @@ const ALERT_TYPES = require('../../client/alert-types');
 const GeoService = require('../services/geolocation');
 
 function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanText }) {
-    const router = express.Router();
+    const userRoutes = express.Router();
+    const alertRoutes = express.Router();
     const refuse = (res, status, error) => res.status(status).json({ success: false, error });
 
     // Everything here is about the user's own account
-    router.use((req, res, next) => {
+    const findUser = (req, res, next) => {
         req.user = users.get(req.session.phone);
         if (!req.user) return refuse(res, 404, 'Please register first');
         next();
-    });
+    };
+    userRoutes.use(findUser);
+    alertRoutes.use(findUser);
 
-    router.patch('/users/settings', (req, res) => {
+    userRoutes.patch('/settings', (req, res) => {
         const { canReceiveAlerts, pushEnabled, alertTypes } = req.body || {};
         const isSwitch = value => value === undefined || typeof value === 'boolean';
         const areTypes = alertTypes === undefined
@@ -28,7 +31,7 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanTex
         res.json({ success: true, user: describeUser(req.user) });
     });
 
-    router.patch('/users/profile', (req, res) => {
+    userRoutes.patch('/profile', (req, res) => {
         const { name, email, bloodType, medicalNotes, emergencyContact } = req.body || {};
         if (name !== undefined && !cleanText(name, 100)) return refuse(res, 400, 'Your name cannot be empty');
 
@@ -46,7 +49,7 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanTex
     });
 
     // How far helpers are, but not who they are: users do not know each other
-    router.get('/users/nearby', (req, res) => {
+    userRoutes.get('/nearby', (req, res) => {
         const helpers = findNearby(req.user)
             .map(user => GeoService.describeTrip(user.currentLocation, req.user.currentLocation).km)
             .sort((a, b) => a - b)
@@ -55,7 +58,7 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanTex
     });
 
     // Alerts this user sent, or said they would come to
-    router.get('/alerts/history', (req, res) => {
+    alertRoutes.get('/history', (req, res) => {
         const { phone } = req.user;
         const history = Array.from(alerts.values())
             .filter(alert => alert.senderPhone === phone || alert.responders.some(r => r.phone === phone))
@@ -72,7 +75,7 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanTex
         res.json({ success: true, alerts: history });
     });
 
-    return router;
+    return { users: userRoutes, alerts: alertRoutes };
 }
 
 module.exports = createAccountRoutes;

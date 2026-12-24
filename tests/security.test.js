@@ -84,6 +84,12 @@ test('malformed login requests are refused', async () => {
     }
 });
 
+test('the hosting provider can check the server without logging in', async () => {
+    for (const route of ['/api/health', '/api/stats']) {
+        assert.equal((await server.request('GET', route)).status, 200, route);
+    }
+});
+
 test('user and alert data need a session', async () => {
     const routes = [
         ['GET', '/api/alerts/all-active'], ['GET', '/api/alerts/some-id'], ['GET', '/api/alerts/user/+972500000001'],
