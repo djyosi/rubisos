@@ -45,9 +45,11 @@
      Twilio's SMS geographic permissions, or abuse could run up your bill.
    - `AUTH_CODES_PER_IP`: optional, login codes one address may request per hour (default 20)
 
-   - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`: keys for push notifications. Create them once with
-     `npx web-push generate-vapid-keys` in `server/`. Without them, temporary keys are used and
-     people must open the app after each restart before notifications reach them again.
+   - `DATABASE_URL`: the address of a PostgreSQL database, where accounts, logins and alerts are kept.
+     Any provider works. Without it, everything is lost whenever the server restarts. The table is
+     created automatically. If the database cannot be reached, the server does not start.
+   - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (optional): keys for push notifications. Otherwise they
+     are created once and kept in the database.
 
    Outside production, login codes are printed in the server log instead of being texted.
 

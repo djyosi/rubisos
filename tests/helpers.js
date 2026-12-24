@@ -15,7 +15,7 @@ function freePort() {
 }
 
 async function startServer(env = {}) {
-    const port = await freePort();
+    const port = env.PORT || await freePort();
     const url = `http://localhost:${port}`;
     const child = spawn(process.execPath, ['index.js'], {
         cwd: path.join(__dirname, '../server'),
@@ -32,7 +32,10 @@ async function startServer(env = {}) {
     let log = '';
     child.stdout.on('data', chunk => { log += chunk; });
 
+    let exited = false;
+    child.once('exit', () => { exited = true; });
     for (let i = 0; ; i++) {
+        if (exited) throw new Error('The server stopped while starting');
         try { await fetch(`${url}/api/health`); break; } catch (error) {
             if (i > 50) throw error;
             await new Promise(r => setTimeout(r, 100));
@@ -82,7 +85,13 @@ async function startServer(env = {}) {
         return token;
     }
 
-    return { url, request, codeFor, verifyPhone, signUp, log: () => log, stop: () => child.kill() };
+    const stopAndWait = () => new Promise(resolve => {
+        if (exited) return resolve();
+        child.once('exit', resolve);
+        child.kill(); // like the hosting provider does
+    });
+
+    return { url, port, request, codeFor, verifyPhone, signUp, log: () => log, stop: () => child.kill(), stopAndWait };
 }
 
 // Logs in through the real login screen

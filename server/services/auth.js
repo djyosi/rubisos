@@ -15,10 +15,10 @@ const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const PHONE_FORMAT = /^\+[1-9][0-9]{7,14}$/;
 const isValidPhone = (phone) => typeof phone === 'string' && PHONE_FORMAT.test(phone);
 
-function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20 }) {
+function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = new Map() }) {
     const codes = new Map();    // phone -> { code, expiresAt, guessesLeft }
     const requests = new Map(); // 'phone:...' or 'ip:...' -> times of recent code requests
-    const sessions = new Map(); // hash of the token -> { id, phone, expiresAt }
+    // sessions: hash of the token -> { id, phone, expiresAt }
 
     function removeExpired() {
         for (const store of [codes, sessions]) {

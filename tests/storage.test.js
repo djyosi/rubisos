@@ -1,0 +1,138 @@
+// With a database, nothing is lost when the server restarts or is updated.
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const { chromium } = require('playwright');
+const { PGlite } = require('@electric-sql/pglite');
+const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
+const { startServer, loginThroughUI } = require('./helpers');
+
+let database, databaseServer, browser, port, env;
+let server;
+
+before(async () => {
+    database = await PGlite.create();
+    databaseServer = new PGLiteSocketServer({ db: database, port: 0, host: '127.0.0.1', maxConnections: 10 });
+    const listening = new Promise(resolve => databaseServer.addEventListener('listening', e => resolve(e.detail.port)));
+    await databaseServer.start();
+    port = await listening;
+    env = {
+        DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${port}/postgres`,
+        NODE_OPTIONS: `--require ${path.join(__dirname, 'fake-push.js')}`,
+        WIDEN_AFTER_SECONDS: 3
+    };
+    browser = await chromium.launch();
+});
+after(async () => {
+    await browser?.close();
+    await server?.stopAndWait();
+    await databaseServer?.stop();
+    await database?.close();
+});
+beforeEach(async () => { server = server || await startServer(env); });
+
+async function restart() {
+    await server.stopAndWait();
+    server = await startServer(env);
+}
+
+const KEYS = {
+    p256dh: crypto.createECDH('prime256v1').generateKeys('base64url'),
+    auth: crypto.randomBytes(16).toString('base64url')
+};
+
+async function login(t, phone, name, km) {
+    await server.signUp(phone, name);
+    const context = await browser.newContext({
+        geolocation: { latitude: 51.5 + km / 111.2, longitude: -0.1 }, permissions: ['geolocation']
+    });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    await loginThroughUI(page, server, phone);
+    await page.locator('#screen-home.active').waitFor();
+    await page.waitForTimeout(400);
+    return page;
+}
+
+async function sendSOS(page) {
+    await page.click('#sosBtn', { force: true });
+    await page.locator('.alert-type-btn', { hasText: 'Fire' }).click();
+    await page.click('#sendAlertConfirm');
+    await page.locator('#activeAlertSection').waitFor();
+}
+
+test('accounts, logins and notification settings survive a restart', async t => {
+    const token = await server.signUp('+447700100001', "Zoë O'Neil 🚑");
+    const saved = await server.request('POST', '/api/users/push-subscription', {
+        token, body: { subscription: { endpoint: 'https://web.push.apple.com/zoe', keys: KEYS } }
+    });
+    assert.equal(saved.status, 200);
+    const key = (await server.request('GET', '/api/push-key')).data.key;
+    await restart();
+
+    assert.equal((await server.request('GET', '/api/push-key')).data.key, key);
+    assert.equal((await server.request('GET', '/api/alerts/all-active', { token })).status, 200);
+    await server.request('POST', '/api/auth/request-code', { body: { phone: '+447700100001' } });
+    const verified = await server.request('POST', '/api/auth/verify', {
+        body: { phone: '+447700100001', code: await server.codeFor('+447700100001') }
+    });
+    assert.equal(verified.data.user.name, "Zoë O'Neil 🚑");
+    assert.ok(verified.data.user.age > 30);
+
+    // The device still gets alerts, with nobody having opened the app again
+    const sender = await login(t, '+447700100002', 'Sender', 0);
+    await sendSOS(sender);
+    assert.match(server.log(), /PUSH https:\/\/web.push.apple.com\/zoe .*Sender needs help/);
+    await sender.click('#cancelAlertBtn');
+    await sender.locator('#toast', { hasText: 'Alert cancelled' }).waitFor();
+});
+
+test('text the database cannot hold does not stop anything from being saved', async () => {
+    await server.signUp('+447700100030', 'Odd\u0000 name \ud800');
+    const token = await server.signUp('+447700100031', 'After');
+    await restart();
+    assert.equal((await server.request('GET', '/api/alerts/all-active', { token })).status, 200);
+    assert.doesNotMatch(server.log(), /Could not save/);
+    const { rows } = await database.query("SELECT data->>'name' AS name FROM rubisos_records WHERE id = '+447700100030'");
+    assert.match(rows[0].name, /^Odd name/);
+});
+
+test('logging out is remembered too', async () => {
+    const token = await server.signUp('+447700100003', 'Lou');
+    await server.request('POST', '/api/auth/logout', { token });
+    await restart();
+    assert.equal((await server.request('GET', '/api/alerts/all-active', { token })).status, 401);
+});
+
+test('an SOS in progress carries on after a restart: it still widens, and can be answered', async t => {
+    const [sender, near, further] = [
+        await login(t, '+447700100010', 'Ann', 0), await login(t, '+447700100011', 'Near', 0.5), await login(t, '+447700100012', 'Further', 2)
+    ];
+    await sendSOS(sender);
+    await near.locator('#incomingAlertModal.active').waitFor();
+    await server.stopAndWait();
+    server = await startServer({ ...env, PORT: server.port }); // same address: the open apps reconnect by themselves
+
+    await further.locator('#incomingAlertModal.active #alertType', { hasText: 'Fire' }).waitFor({ timeout: 15000 });
+    await further.click('#acceptAlertBtn');
+    await sender.locator('#respondersList', { hasText: 'Further' }).waitFor({ timeout: 8000 });
+    await sender.click('#cancelAlertBtn');
+    await sender.locator('#toast', { hasText: 'Alert cancelled' }).waitFor();
+});
+
+test('an account made on the old version while the new one starts is not lost', async () => {
+    const next = await startServer({ ...env, STORAGE_REFRESH_MS: 300 });
+    try {
+        const token = await server.signUp('+447700100020', 'Overlap');
+        await new Promise(r => setTimeout(r, 2200));
+        assert.equal((await next.request('GET', '/api/alerts/all-active', { token })).status, 200);
+    } finally {
+        await next.stopAndWait();
+    }
+});
+
+test('the server refuses to start without its data, instead of starting empty', async () => {
+    await assert.rejects(startServer({ ...env, DATABASE_URL: 'postgres://x:x@127.0.0.1:1/x', DATABASE_RETRY_MS: 10 }));
+});

@@ -1,14 +1,12 @@
 // services/push.js - Push messages, which arrive even when the app is closed
 const webpush = require('web-push');
 
-let publicKey = process.env.VAPID_PUBLIC_KEY;
-let privateKey = process.env.VAPID_PRIVATE_KEY;
-if (!publicKey || !privateKey) {
-    // Works until the next restart; browsers then subscribe again with the new key
-    console.warn('No VAPID keys set: using temporary ones (see DEPLOY.md)');
-    ({ publicKey, privateKey } = webpush.generateVAPIDKeys());
+const createKeys = webpush.generateVAPIDKeys;
+
+// Devices subscribe to one key pair, so it has to stay the same
+function useKeys({ publicKey, privateKey }) {
+    webpush.setVapidDetails(process.env.RENDER_EXTERNAL_URL || 'https://example.com', publicKey, privateKey);
 }
-webpush.setVapidDetails(process.env.RENDER_EXTERNAL_URL || 'https://example.com', publicKey, privateKey);
 
 // The address comes from the browser, so accept only the real push services
 const PUSH_SERVICES = [
@@ -58,4 +56,4 @@ function pushTo(user, message) {
     });
 }
 
-module.exports = { publicKey, cleanSubscription, canPush, addDevice, removeSession, pushTo };
+module.exports = { createKeys, useKeys, cleanSubscription, canPush, addDevice, removeSession, pushTo };

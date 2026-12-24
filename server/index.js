@@ -11,6 +11,7 @@ const connectDB = require('./services/database');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
+const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone } = require('./services/auth');
@@ -35,14 +36,23 @@ app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, '../client')));
 
-// In-memory storage (primary storage when MongoDB is not available)
 const inMemoryUsers = new Map();
 const inMemoryAlerts = new Map();
 const activeSockets = new Map();
+const sessions = new Map();
+const settings = new Map(); // 'pushKeys' -> the key pair for push messages
+
+const storage = createStorage({ users: inMemoryUsers, alerts: inMemoryAlerts, sessions, settings }, {
+    onLoad(kind, value) {
+        if (kind === 'users') Object.assign(value, { isOnline: false, socketId: null });
+        if (kind === 'alerts') scheduleWidening(value);
+    }
+});
 
 const auth = createAuth({
     sendSMS: (phone, message) => NotificationService.sendSMS(phone, message),
-    maxCodesPerIp: Number(process.env.AUTH_CODES_PER_IP) || undefined
+    maxCodesPerIp: Number(process.env.AUTH_CODES_PER_IP) || undefined,
+    sessions
 });
 
 // Connect to database (non-blocking)
@@ -53,7 +63,10 @@ connectDB().catch(err => {
 // ============ API ENDPOINTS ============
 
 
-const cleanText = (value, maxLength) => (typeof value === 'string' ? value.trim().slice(0, maxLength) : '');
+// Also drops what a database cannot store: NUL and halves of characters
+const cleanText = (value, maxLength) => (
+    typeof value === 'string' ? value.replaceAll('\0', '').trim().slice(0, maxLength).toWellFormed() : ''
+);
 
 // Returns only valid coordinates, or null
 function cleanLocation(location) {
@@ -117,6 +130,14 @@ function alertHelpers(alert, radiusKm) {
 
     alert.totalNotified = alert.recipients.length;
     return alert.recipients.length - before;
+}
+
+// Also after a restart, when part of the waiting time has passed
+function scheduleWidening(alert) {
+    if (alert.status !== 'active' || alert.radiusKm === WIDE_KM || alert.expiresAt < new Date()) return;
+    // At least a few seconds, so that helpers can reconnect after a restart
+    const wait = Math.max(alert.createdAt.getTime() + WIDEN_AFTER_MS - Date.now(), 3000);
+    setTimeout(() => widenAlert(inMemoryAlerts.get(alert.alertId)), wait).unref();
 }
 
 // Nobody close by is coming: ask people further away
@@ -294,7 +315,7 @@ app.post('/api/auth/logout', auth.requireAuth, (req, res) => {
     res.json({ success: true });
 });
 
-app.get('/api/push-key', (req, res) => res.json({ key: push.publicKey }));
+app.get('/api/push-key', (req, res) => res.json({ key: settings.get('pushKeys').publicKey }));
 
 // Everything below needs a session, and can only act for the logged-in phone
 app.use(['/api/users', '/api/alerts'], auth.requireAuth, auth.requireOwnPhone);
@@ -510,7 +531,7 @@ io.on('connection', (socket) => {
             if (alert.recipients.length === 0) {
                 alertHelpers(alert, WIDE_KM); // nobody close by, so there is nobody to wait for
             } else {
-                setTimeout(widenAlert, WIDEN_AFTER_MS, alert).unref();
+                scheduleWidening(alert);
             }
             const notifiedCount = alert.recipients.length;
             sender.alertsSent = (sender.alertsSent || 0) + 1;
@@ -753,19 +774,33 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-    console.log('🆘 ╔══════════════════════════════════════╗');
-    console.log('🆘 ║     rubiSOS Server Running!          ║');
-    console.log('🆘 ╠══════════════════════════════════════╣');
-    console.log(`🆘 ║  Port: ${PORT}                          ║`);
-    console.log(`🆘 ║  Local: http://localhost:${PORT}        ║`);
-    console.log('🆘 ╚══════════════════════════════════════╝');
+
+async function start() {
+    await storage.start();
+    const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = process.env;
+    if (publicKey && privateKey) settings.set('pushKeys', { publicKey, privateKey });
+    else if (!settings.has('pushKeys')) settings.set('pushKeys', push.createKeys());
+    push.useKeys(settings.get('pushKeys'));
+
+    server.listen(PORT, () => {
+        console.log('🆘 ╔══════════════════════════════════════╗');
+        console.log('🆘 ║     rubiSOS Server Running!          ║');
+        console.log('🆘 ╠══════════════════════════════════════╣');
+        console.log(`🆘 ║  Port: ${PORT}                          ║`);
+        console.log(`🆘 ║  Local: http://localhost:${PORT}        ║`);
+        console.log('🆘 ╚══════════════════════════════════════╝');
+    });
+}
+
+start().catch(error => {
+    // Without its data the server must not start. The hosting provider then keeps the old version running.
+    console.error('Could not start:', error.message);
+    process.exit(1);
 });
 
-process.on('SIGTERM', () => {
-    console.log('SIGTERM received, shutting down gracefully');
-    server.close(() => {
-        console.log('Server closed');
-        process.exit(0);
-    });
+process.on('SIGTERM', async () => {
+    console.log('SIGTERM received, saving before shutting down');
+    server.close();
+    await storage.stop();
+    process.exit(0);
 });
