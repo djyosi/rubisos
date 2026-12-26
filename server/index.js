@@ -18,6 +18,7 @@ const { createAuth, isValidPhone } = require('./services/auth');
 const crypto = require('crypto');
 const fs = require('fs');
 const createAccountRoutes = require('./routes/account');
+const createCenter = require('./center');
 
 const app = express();
 const server = http.createServer(app);
@@ -41,13 +42,19 @@ const activeSockets = new Map();
 const sessions = new Map();
 const settings = new Map(); // 'pushKeys' -> the key pair for push messages
 
-const storage = createStorage({ users: inMemoryUsers, alerts: inMemoryAlerts, sessions, settings }, {
+const centerSessions = new Map(); // logins of the emergency center's operators
+const centerLog = new Map(); // who logged in there, and who opened which alert
+
+const storage = createStorage({
+    users: inMemoryUsers, alerts: inMemoryAlerts, sessions, settings, centerSessions, centerLog
+}, {
     onLoad(kind, value) {
         if (kind === 'users') Object.assign(value, { isOnline: false, socketId: null });
         if (kind === 'alerts') {
             // Alerts from before there was a limit
             value.helpersWanted = value.helpersWanted || ENOUGH_HELPERS;
             value.arrivalIsEnough = value.arrivalIsEnough ?? true;
+            value.timeline = value.timeline || [];
             scheduleWidening(value);
             scheduleCheck(value);
         }
@@ -120,6 +127,9 @@ function describeNeed(alert, distance) {
     return [`${alert.senderName} needs help: ${label}.`, warning, distance, alert.streetAddress].filter(Boolean).join(' ');
 }
 
+// Keeps what happened to an alert and when, for the emergency center and for statistics
+const record = (alert, type, details = {}) => alert.timeline.push({ type, at: Date.now(), ...details });
+
 // Alerts everyone within this distance who was not alerted before. Returns how many that was.
 function alertHelpers(alert, radiusKm) {
     alert.radiusKm = radiusKm;
@@ -166,6 +176,7 @@ function scheduleWidening(alert) {
 function widenAlert(alert) {
     if (alert.status !== 'active' || alert.responders.length > 0 || alert.radiusKm === WIDE_KM) return;
     const helpersNotified = alertHelpers(alert, WIDE_KM);
+    record(alert, 'widened', { count: helpersNotified });
     console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
     const sender = inMemoryUsers.get(alert.senderPhone);
     if (sender?.socketId) io.to(sender.socketId).emit('alert-widened', { alertId: alert.alertId, helpersNotified });
@@ -282,6 +293,7 @@ function scheduleCheck(alert) {
 function checkSender(alert) {
     if (!alert.isAsking) {
         alert.isAsking = true;
+        record(alert, 'asked');
         updateSender(alert);
         push.pushTo(inMemoryUsers.get(alert.senderPhone), {
             title: '❓ Do you still need help?', body: 'Open rubiSOS and tell us how you are.', alertId: alert.alertId
@@ -293,6 +305,7 @@ function checkSender(alert) {
     // Silence can be a bad sign. The helpers are told once; the question stays on the sender's screen.
     if (!alert.isUnanswered) {
         alert.isUnanswered = true;
+        record(alert, 'unanswered');
         console.log(`❓ No answer from the sender of alert ${alert.alertId}`);
         const message = `${alert.senderName} has not answered. Please check on them, or call emergency services.`;
         alert.responders.forEach(({ phone }) => {
@@ -354,6 +367,8 @@ function endAlert(alert, end) {
     alert.isAsking = false;
     alert.isUnanswered = false;
     alert.end = end;
+    if (end.reason === 'ended') record(alert, 'ended-by-helper', { name: end.helperName });
+    else record(alert, end.reason);
 
     alert.responders.forEach(helper => {
         helper.knowsEnd = helper.phone === end.helperPhone;
@@ -608,6 +623,10 @@ const account = createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAler
 app.use('/api/users', account.users);
 app.use('/api/alerts', account.alerts);
 
+createCenter({
+    app, io, auth, users: inMemoryUsers, alerts: inMemoryAlerts, sessions: centerSessions, log: centerLog
+});
+
 // ============ SOCKET.IO ============
 
 // Only logged-in users may connect. The phone always comes from the session.
@@ -739,7 +758,8 @@ io.on('connection', (socket) => {
                 helpersWanted: ENOUGH_HELPERS,
                 arrivalIsEnough: true, // until the sender asks for more help
                 withdrawn: [], // phones of people who accepted and then could not come
-                totalNotified: 0
+                totalNotified: 0,
+                timeline: []
             };
 
             // Store alert
@@ -754,6 +774,7 @@ io.on('connection', (socket) => {
             }
             scheduleCheck(alert);
             const notifiedCount = alert.recipients.length;
+            record(alert, 'sent', { count: notifiedCount });
             sender.alertsSent = (sender.alertsSent || 0) + 1;
             
             console.log(`🚨 SOS ${alertId} notified ${notifiedCount} nearby users`);
@@ -823,6 +844,7 @@ io.on('connection', (socket) => {
                     wasNear: km !== null && km <= ALMOST_THERE_KM, // so close already: no need to announce it
                     status: 'coming'
                 });
+                record(alert, 'coming', { name: responder.name });
                 responder.alertsResponded = (responder.alertsResponded || 0) + 1;
             }
 
@@ -861,6 +883,7 @@ io.on('connection', (socket) => {
 
             alert.responders = alert.responders.filter(r => r !== responder);
             alert.withdrawn.push(responder.phone);
+            record(alert, 'withdrew', { name: responder.name });
 
             const remaining = alert.responders.length;
             // Time was lost, so ask everyone in the wider area now
@@ -912,6 +935,7 @@ io.on('connection', (socket) => {
             if (responder.status !== 'arrived') {
                 responder.status = 'arrived';
                 responder.arrivedAt = new Date();
+                record(alert, 'arrived', { name: responder.name });
 
                 const sender = inMemoryUsers.get(alert.senderPhone);
                 if (sender?.socketId) {
@@ -949,6 +973,7 @@ io.on('connection', (socket) => {
             if (!alert) return;
             alert.isUnanswered = false;
             keepGoing(alert);
+            record(alert, data.more === true ? 'wants-more' : 'still-needs-help');
             const isAsked = data.more === true || alert.responders.length === 0;
             const helpersNotified = isAsked ? askForMore(alert) : 0;
             updateSender(alert);
@@ -991,6 +1016,7 @@ io.on('connection', (socket) => {
             alert.status = 'active';
             alert.endedBy = null;
             alert.end = null;
+            record(alert, 'reopened');
             keepGoing(alert);
             const helpersNotified = askForMore(alert);
             alert.responders.forEach(({ phone }) => {
@@ -1018,6 +1044,7 @@ io.on('connection', (socket) => {
 
             if (alert.endedBy) {
                 alert.endedBy = null; // the helpers already know that it is over
+                record(alert, 'confirmed');
             } else {
                 endAlert(alert, { reason: data.reason === 'safe' ? 'safe' : 'false-alarm' });
             }

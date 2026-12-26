@@ -51,6 +51,12 @@
    - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (optional): keys for push notifications. Otherwise they
      are created once and kept in the database.
 
+   - `OPERATOR_PHONES`, `CENTER_PASSWORD`: open the emergency center at `/center`. The first lists the
+     phone numbers of the operators, separated by commas; the second is a password of at least 12
+     characters. Operators need the password and a texted code, every 12 hours. Without both settings
+     the center stays closed. Logins and opened alerts are recorded (button "Who looked").
+     The map comes from OpenStreetMap, which can see which area an operator is looking at.
+
    Outside production, login codes are printed in the server log instead of being texted.
 
 5. **Deploy!** You'll get a public URL like `https://rubisos.onrender.com`

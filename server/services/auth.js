@@ -15,15 +15,37 @@ const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const PHONE_FORMAT = /^\+[1-9][0-9]{7,14}$/;
 const isValidPhone = (phone) => typeof phone === 'string' && PHONE_FORMAT.test(phone);
 
+// Logins, kept in a Map: hash of the token -> { id, phone, expiresAt }
+function createSessions(store, { lifetime, now = Date.now }) {
+    function start(phone) {
+        const token = crypto.randomBytes(32).toString('hex');
+        const id = hash(token); // only the hash is kept, so stored sessions cannot be replayed
+        store.set(id, { id, phone, expiresAt: now() + lifetime });
+        return token;
+    }
+
+    function get(token) {
+        if (typeof token !== 'string' || !token) return null;
+        const session = store.get(hash(token));
+        return session && session.expiresAt >= now() ? session : null;
+    }
+
+    const end = (session) => store.delete(session.id);
+    const removeExpired = () => store.forEach((session, id) => { if (session.expiresAt < now()) store.delete(id); });
+
+    return { start, get, end, removeExpired };
+}
+
+const readToken = (req) => (req.get('Authorization') || '').match(/^Bearer (.+)$/)?.[1];
+
 function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = new Map() }) {
     const codes = new Map();    // phone -> { code, expiresAt, guessesLeft }
     const requests = new Map(); // 'phone:...' or 'ip:...' -> times of recent code requests
-    // sessions: hash of the token -> { id, phone, expiresAt }
+    const logins = createSessions(sessions, { lifetime: SESSION_LIFETIME, now });
 
     function removeExpired() {
-        for (const store of [codes, sessions]) {
-            store.forEach((entry, key) => { if (entry.expiresAt < now()) store.delete(key); });
-        }
+        codes.forEach((entry, phone) => { if (entry.expiresAt < now()) codes.delete(phone); });
+        logins.removeExpired();
         requests.forEach((times, key) => {
             const recent = times.filter(time => time > now() - HOUR);
             if (recent.length) requests.set(key, recent);
@@ -46,36 +68,27 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         return true;
     }
 
-    // Returns a session token for the phone, or null if the code is wrong or expired
-    function verifyCode(phone, code) {
+    // Whether this is the code texted to the phone. A right code works only once.
+    function checkCode(phone, code) {
         const entry = codes.get(phone);
-        if (!entry || entry.expiresAt < now() || typeof code !== 'string') return null;
+        if (!entry || entry.expiresAt < now() || typeof code !== 'string') return false;
 
         if (!crypto.timingSafeEqual(Buffer.from(hash(code)), Buffer.from(hash(entry.code)))) {
             entry.guessesLeft -= 1;
             if (entry.guessesLeft === 0) codes.delete(phone);
-            return null;
+            return false;
         }
 
         codes.delete(phone);
-        const token = crypto.randomBytes(32).toString('hex');
-        const id = hash(token); // only the hash is kept, so stored sessions cannot be replayed
-        sessions.set(id, { id, phone, expiresAt: now() + SESSION_LIFETIME });
-        return token;
+        return true;
     }
 
-    function getSession(token) {
-        if (typeof token !== 'string' || !token) return null;
-        const session = sessions.get(hash(token));
-        return session && session.expiresAt >= now() ? session : null;
-    }
-
-    const endSession = (session) => sessions.delete(session.id);
+    // Returns a session token for the phone, or null if the code is wrong or expired
+    const verifyCode = (phone, code) => (checkCode(phone, code) ? logins.start(phone) : null);
 
     // Express middleware: sets req.session, or answers 401
     function requireAuth(req, res, next) {
-        const [, token] = (req.get('Authorization') || '').match(/^Bearer (.+)$/) || [];
-        req.session = getSession(token);
+        req.session = logins.get(readToken(req));
         if (!req.session) return res.status(401).json({ success: false, error: 'Please log in again' });
         next();
     }
@@ -90,7 +103,7 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         next();
     }
 
-    return { requestCode, verifyCode, getSession, endSession, requireAuth, requireOwnPhone };
+    return { requestCode, checkCode, verifyCode, getSession: logins.get, endSession: logins.end, requireAuth, requireOwnPhone };
 }
 
-module.exports = { createAuth, isValidPhone };
+module.exports = { createAuth, createSessions, readToken, isValidPhone };

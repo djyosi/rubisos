@@ -3,6 +3,7 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { io } = require('socket.io-client');
 const { chromium } = require('playwright');
 const { PGlite } = require('@electric-sql/pglite');
 const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
@@ -135,4 +136,34 @@ test('an account made on the old version while the new one starts is not lost', 
 
 test('the server refuses to start without its data, instead of starting empty', async () => {
     await assert.rejects(startServer({ ...env, DATABASE_URL: 'postgres://x:x@127.0.0.1:1/x', DATABASE_RETRY_MS: 10 }));
+});
+
+test('the emergency center keeps its logins, its log and what happened to an alert, also one from before', async t => {
+    const settings = { OPERATOR_PHONES: '+447700100090', CENTER_PASSWORD: 'correct horse battery' };
+    Object.assign(env, settings);
+    t.after(() => Object.keys(settings).forEach(key => delete env[key]));
+    const page = await login(t, '+447700100091', 'Old Alert', 500);
+    await sendSOS(page);
+    await restart();
+    await server.request('POST', '/api/auth/request-code', { body: { phone: '+447700100090' } });
+    const { data: { token } } = await server.request('POST', '/api/center/login', {
+        body: { phone: '+447700100090', code: await server.codeFor('+447700100090'), password: 'correct horse battery' }
+    });
+    await server.stopAndWait();
+
+    const { rows } = await database.query("SELECT data->'timeline' AS timeline FROM rubisos_records WHERE kind = 'alerts' AND data->>'senderName' = 'Old Alert'");
+    assert.deepEqual(rows[0].timeline.map(e => e.type).slice(0, 1), ['sent']);
+    // As saved by the version without a timeline
+    await database.query("UPDATE rubisos_records SET data = data - 'timeline' WHERE kind = 'alerts' AND data->>'senderName' = 'Old Alert'");
+    server = await startServer(env);
+
+    const { status, data } = await server.request('GET', '/api/center/log', { token });
+    assert.equal(status, 200);
+    assert.ok(data.entries.some(e => e.action === 'login'));
+    const socket = io(`${server.url}/center`, { auth: { token }, forceNew: true });
+    t.after(() => socket.disconnect());
+    const { alerts } = await new Promise(resolve => socket.once('overview', resolve));
+    const { alertId } = alerts.find(a => a.senderName === 'Old Alert');
+    socket.emit('open-alert', { alertId });
+    assert.ok(Array.isArray((await new Promise(resolve => socket.once('details', resolve))).timeline));
 });

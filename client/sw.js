@@ -16,5 +16,6 @@ self.addEventListener('push', event => {
 self.addEventListener('notificationclick', event => {
     event.notification.close();
     event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-        .then(([open]) => (open ? open.focus() : self.clients.openWindow('/'))));
+        .then(windows => windows.find(({ url }) => !new URL(url).pathname.startsWith('/center')))
+        .then(open => (open ? open.focus() : self.clients.openWindow('/'))));
 });

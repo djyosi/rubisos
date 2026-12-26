@@ -17,6 +17,10 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
+      - key: OPERATOR_PHONES
+        sync: false
+      - key: CENTER_PASSWORD
+        sync: false
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY

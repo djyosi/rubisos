@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>rubiSOS Emergency Center</title>
+    <link rel="stylesheet" href="/center/leaflet/leaflet.css">
+    <link rel="stylesheet" href="/center/center.css">
+</head>
+<body>
+    <form id="loginForm" hidden>
+        <h1>🆘 Emergency Center</h1>
+        <p>For approved operators only. Every login is recorded.</p>
+        <label for="phone">Phone number</label>
+        <div class="row">
+            <input id="phone" type="tel" autocomplete="tel" placeholder="+447700900123" required>
+            <button id="requestCode" type="button">Send code</button>
+        </div>
+        <label for="code">Code from the text message</label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+        <label for="password">Center password</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button id="login" class="primary">Log in</button>
+        <p id="message" role="status"></p>
+    </form>
+
+    <div id="desk" hidden>
+        <p id="problem" role="alert" hidden></p>
+        <header>
+            <h1>🆘 Emergency Center</h1>
+            <span id="counts"></span>
+            <button id="sound" hidden>🔇 Sound is off. Click to turn it on</button>
+            <button id="showLog">Who looked</button>
+            <button id="logout">Log out</button>
+        </header>
+        <main>
+            <section id="lists">
+                <h2>Active alerts</h2>
+                <div id="alerts"></div>
+                <h2>Ended in the last 24 hours</h2>
+                <div id="recent"></div>
+            </section>
+            <div id="map"></div>
+            <section id="details" hidden></section>
+        </main>
+    </div>
+
+    <dialog id="log">
+        <h2>Who looked</h2>
+        <ul id="logEntries"></ul>
+        <form method="dialog"><button>Close</button></form>
+    </dialog>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/center/leaflet/leaflet.js"></script>
+    <script src="/alert-types.js"></script>
+    <script src="/center/center.js"></script>
+</body>
+</html>
