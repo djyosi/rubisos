@@ -3,7 +3,6 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const path = require('path');
-const { v4: uuidv4 } = require('uuid');
 
 // Services
 const GeoService = require('./services/geolocation');
@@ -575,7 +574,7 @@ app.post('/api/users/register', (req, res) => {
     }
 
     const user = {
-        id: `user_${uuidv4()}`,
+        id: `user_${crypto.randomUUID()}`,
         phone,
         name,
         dateOfBirth: birthDate,
@@ -736,7 +735,7 @@ io.on('connection', (socket) => {
             const type = Object.hasOwn(ALERT_TYPES, data.type) ? data.type : 'other';
             // The street address follows once it is found: an SOS never waits for it
             const address = `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`;
-            const alertId = uuidv4();
+            const alertId = crypto.randomUUID();
             const alert = {
                 alertId,
                 type,

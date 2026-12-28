@@ -113,8 +113,7 @@ io.on('connection', (socket) => {
             }
 
             // Create alert
-            const { v4: uuidv4 } = require('uuid');
-            const alertId = uuidv4();
+            const alertId = crypto.randomUUID();
             
             const alert = {
                 alertId: alertId,
