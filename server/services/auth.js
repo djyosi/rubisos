@@ -5,6 +5,7 @@ const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const CODE_LIFETIME = 5 * MINUTE;
 const SESSION_LIFETIME = 30 * 24 * HOUR;
+const REQUEST_LIFETIME = 10 * MINUTE; // time to send us the WhatsApp message
 const MAX_GUESSES = 5;
 const MAX_CODES_PER_PHONE = 5; // per hour
 
@@ -40,11 +41,13 @@ const readToken = (req) => (req.get('Authorization') || '').match(/^Bearer (.+)$
 
 function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = new Map() }) {
     const codes = new Map();    // phone -> { code, expiresAt, guessesLeft }
+    const waiting = new Map();  // reference -> { phone, expiresAt }: logins waiting for a WhatsApp message
     const requests = new Map(); // 'phone:...' or 'ip:...' -> times of recent code requests
     const logins = createSessions(sessions, { lifetime: SESSION_LIFETIME, now });
 
     function removeExpired() {
         codes.forEach((entry, phone) => { if (entry.expiresAt < now()) codes.delete(phone); });
+        waiting.forEach((entry, reference) => { if (entry.expiresAt < now()) waiting.delete(reference); });
         logins.removeExpired();
         requests.forEach((times, key) => {
             const recent = times.filter(time => time > now() - HOUR);
@@ -53,19 +56,57 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         });
     }
 
-    // Texts a new code. Resolves with false when too many were requested.
-    async function requestCode(phone, ip) {
+    // Counts a request. False when there were too many.
+    function allowRequest(phone, ip) {
         removeExpired();
         const phoneRequests = requests.get(`phone:${phone}`) || [];
         const ipRequests = requests.get(`ip:${ip}`) || [];
         if (phoneRequests.length >= MAX_CODES_PER_PHONE || ipRequests.length >= maxCodesPerIp) return false;
         requests.set(`phone:${phone}`, [...phoneRequests, now()]);
         requests.set(`ip:${ip}`, [...ipRequests, now()]);
+        return true;
+    }
 
+    function createCode(phone) {
         const code = String(crypto.randomInt(1000000)).padStart(6, '0');
         codes.set(phone, { code, expiresAt: now() + CODE_LIFETIME, guessesLeft: MAX_GUESSES });
-        await sendSMS(phone, `Your rubiSOS code is ${code}. Never share it with anyone.`);
+        return code;
+    }
+
+    // Texts a new code. Resolves with false when too many were requested.
+    async function requestCode(phone, ip) {
+        if (!allowRequest(phone, ip)) return false;
+        await sendSMS(phone, `Your rubiSOS code is ${createCode(phone)}. Never share it with anyone.`);
         return true;
+    }
+
+    // Waits for a WhatsApp message with this reference. Returns false when too many were requested.
+    function expectMessage(phone, ip, reference) {
+        if (!allowRequest(phone, ip)) return false;
+        waiting.set(reference, { phone, expiresAt: now() + REQUEST_LIFETIME });
+        return true;
+    }
+
+    // The phone waiting for a message with this reference, or null
+    function findWaiting(reference) {
+        const entry = waiting.get(reference);
+        return entry && entry.expiresAt >= now() ? entry.phone : null;
+    }
+
+    // Answers the message with a code, once. send(phone, text) must reach only the phone that is logging in.
+    async function answerMessage(reference, send) {
+        const phone = findWaiting(reference);
+        if (!phone) return;
+        const entry = waiting.get(reference);
+        waiting.delete(reference); // the same message may be delivered to us twice
+        try {
+            await send(phone, `Your rubiSOS code is ${createCode(phone)}. Type it in the rubiSOS app within 5 minutes.\n\n`
+                + '⚠️ Did someone else ask you to send this message? Then do not give them this code: '
+                + 'they could log in as you. rubiSOS will never ask you for it.');
+        } catch (error) {
+            waiting.set(reference, entry); // sending the message again may work
+            throw error;
+        }
     }
 
     // Whether this is the code texted to the phone. A right code works only once.
@@ -103,7 +144,7 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         next();
     }
 
-    return { requestCode, checkCode, verifyCode, getSession: logins.get, endSession: logins.end, requireAuth, requireOwnPhone };
+    return { requestCode, expectMessage, findWaiting, answerMessage, checkCode, verifyCode, getSession: logins.get, endSession: logins.end, requireAuth, requireOwnPhone };
 }
 
 module.exports = { createAuth, createSessions, readToken, isValidPhone };

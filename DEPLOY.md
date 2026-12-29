@@ -39,10 +39,15 @@
 4. **Environment Variables:**
    - `PORT`: 3000 (Render sets this automatically)
    - `NODE_ENV`: production
-   - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`: **required**, used to text
-     login codes. Without them nobody can log in when `NODE_ENV` is `production`.
-     Numbers from every country are accepted, so allow only the countries you serve in
-     Twilio's SMS geographic permissions, or abuse could run up your bill.
+   - **Login codes: at least one of these two ways is required.** Without one, nobody can log in when
+     `NODE_ENV` is `production`. A way is on as soon as all its settings are there:
+     - **WhatsApp:** `WHATSAPP_NUMBER`, `WHATSAPP_PHONE_ID`, `WHATSAPP_TOKEN`, `WHATSAPP_APP_SECRET`,
+       `WHATSAPP_VERIFY_TOKEN`. See "WhatsApp login" below.
+     - **Text message:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`. Numbers from every
+       country are accepted, so allow only the countries you serve in Twilio's SMS geographic
+       permissions, or abuse could run up your bill.
+   - `LOGIN_METHODS`: optional, `whatsapp`, `sms` or `whatsapp,sms` (default). Switches a way off
+     without removing its settings. With both, WhatsApp comes first and text is offered as a backup.
    - `AUTH_CODES_PER_IP`: optional, login codes one address may request per hour (default 20)
 
    - `DATABASE_URL`: the address of a PostgreSQL database, where accounts, logins and alerts are kept.
@@ -53,11 +58,11 @@
 
    - `OPERATOR_PHONES`, `CENTER_PASSWORD`: open the emergency center at `/center`. The first lists the
      phone numbers of the operators, separated by commas; the second is a password of at least 12
-     characters. Operators need the password and a texted code, every 12 hours. Without both settings
+     characters. Operators need the password and a login code, every 12 hours. Without both settings
      the center stays closed. Logins and opened alerts are recorded (button "Who looked").
      The map comes from OpenStreetMap, which can see which area an operator is looking at.
 
-   Outside production, login codes are printed in the server log instead of being texted.
+   Outside production, login codes are printed in the server log when neither way is set up.
 
 5. **Deploy!** You'll get a public URL like `https://rubisos.onrender.com`
 
@@ -89,6 +94,28 @@ git add .
 git commit -m "Initial deploy"
 git push heroku main
 ```
+
+## 💬 WhatsApp login
+
+The person taps **Open WhatsApp** and sends us the message that is ready there. We answer with a code,
+which they type in rubiSOS. The code goes only to the phone number that is logging in, so tricking
+someone into sending the message does not log anyone else in. As with any login code, people must not
+pass it on; the message warns them.
+
+Receiving messages is free. Our answers are free for the first 1,000 a month per number; after that
+Meta delivers them only with a payment method on file.
+
+| Setting | What it is | Where it comes from |
+|---|---|---|
+| `WHATSAPP_NUMBER` | rubiSOS's WhatsApp number, with country code | The number added at Meta |
+| `WHATSAPP_PHONE_ID` | Meta's ID of that number ("Phone number ID") | Meta app: WhatsApp, API setup |
+| `WHATSAPP_TOKEN` | Permanent access token | Meta Business settings: System users |
+| `WHATSAPP_APP_SECRET` | Proves that messages really come from Meta | Meta app: App settings, Basic |
+| `WHATSAPP_VERIFY_TOKEN` | Any long random text you make up | Entered at Meta too, with the webhook |
+
+At Meta, set the webhook's callback URL to `https://<your address>/api/whatsapp/webhook` and subscribe
+to the `messages` field. To change the number later, change `WHATSAPP_NUMBER` and `WHATSAPP_PHONE_ID`
+together and restart. Nobody has to log in again.
 
 ## 📱 Testing on Mobile
 

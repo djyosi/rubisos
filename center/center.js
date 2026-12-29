@@ -65,11 +65,17 @@ async function call(method, route, body) {
 }
 const readPhone = () => $('phone').value.replace(/[^\d+]/g, '');
 
-$('requestCode').onclick = async () => {
-    $('message').textContent = 'Sending…';
-    const { success, error } = await call('POST', '/api/auth/request-code', { phone: readPhone() });
-    $('message').textContent = success ? 'The code is on its way.' : error;
-};
+async function requestCode(via) {
+    $('message').textContent = 'One moment…';
+    const { success, error, whatsapp, canText } = await call('POST', '/api/auth/request-code', { phone: readPhone(), via });
+    $('whatsapp').hidden = !whatsapp;
+    $('textInstead').hidden = !canText;
+    if (whatsapp) $('whatsappLink').href = whatsapp.url;
+    if (!success) $('message').textContent = error;
+    else $('message').textContent = whatsapp ? '' : 'The code is on its way.';
+}
+$('requestCode').onclick = () => requestCode();
+$('textInstead').onclick = () => requestCode('sms');
 
 $('loginForm').onsubmit = async event => {
     event.preventDefault();

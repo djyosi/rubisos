@@ -12,6 +12,7 @@ const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone } = require('./services/auth');
+const { createWhatsApp, createReference, mayBeSamePhone } = require('./services/whatsapp');
 
 // Routes
 const crypto = require('crypto');
@@ -32,6 +33,9 @@ app.set('trust proxy', 1); // the hosting provider's proxy adds the caller's add
 
 // Middleware
 app.use(cors());
+// Before the JSON parser: the signature is about the exact bytes that were sent
+const whatsapp = createWhatsApp();
+app.use('/api/whatsapp/webhook', whatsapp.createWebhook(message => answerLogin(message)));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, '../client')));
 
@@ -515,20 +519,48 @@ function describeAlert(alert, viewer) {
     };
 }
 
-// Text a login code. The answer never reveals whether the phone has an account.
+// How people can get a login code: every way that is set up, unless LOGIN_METHODS names only some.
+// Codes in the server log are for development, and only when there is no real way.
+const wantedMethods = (process.env.LOGIN_METHODS || 'whatsapp,sms').toLowerCase().split(',').map(name => name.trim());
+const canUseWhatsApp = wantedMethods.includes('whatsapp') && whatsapp.isReady;
+const canUseSMS = wantedMethods.includes('sms')
+    && (canUseWhatsApp ? Boolean(NotificationService.twilioConfig()) : NotificationService.canSendSMS());
+console.log(`🔑 Login codes: ${[canUseWhatsApp && 'WhatsApp', canUseSMS && 'text message'].filter(Boolean).join(' and ') || 'NOT AVAILABLE'}`);
+
+// Someone sent us the WhatsApp message from the login screen
+async function answerLogin({ reference, from }) {
+    const phone = auth.findWaiting(reference);
+    if (!canUseWhatsApp || !phone) return;
+    if (from && !mayBeSamePhone(from, phone)) {
+        console.log('A login request came from another WhatsApp number, so no code was sent');
+        return;
+    }
+    try {
+        await auth.answerMessage(reference, whatsapp.send);
+    } catch (error) {
+        console.error('Could not send the WhatsApp code:', error.response?.data?.error?.message || error.message);
+    }
+}
+
+// Start a login: by WhatsApp message, or by text with { via: 'sms' } or when that is the only way.
+// The answer never reveals whether the phone has an account.
 app.post('/api/auth/request-code', async (req, res) => {
-    const { phone } = req.body || {};
+    const { phone, via } = req.body || {};
     if (!isValidPhone(phone)) {
         return res.status(400).json({ success: false, error: 'Enter your number with + and the country code, like +447700900123' });
     }
-    if (!NotificationService.canSendSMS()) {
-        console.error('Login is unavailable: set the TWILIO_* variables (see DEPLOY.md)');
+    const tooMany = () => res.status(429).json({ success: false, error: 'Too many codes requested. Try again in an hour.' });
+    if (canUseWhatsApp && via !== 'sms') {
+        const reference = createReference();
+        if (!auth.expectMessage(phone, req.ip, reference)) return tooMany();
+        return res.json({ success: true, whatsapp: whatsapp.describeRequest(reference), canText: canUseSMS });
+    }
+    if (!canUseSMS) {
+        console.error('Login by text is unavailable: set the WHATSAPP_* or TWILIO_* variables (see DEPLOY.md)');
         return res.status(503).json({ success: false, error: 'Login is temporarily unavailable' });
     }
     try {
-        if (!(await auth.requestCode(phone, req.ip))) {
-            return res.status(429).json({ success: false, error: 'Too many codes requested. Try again in an hour.' });
-        }
+        if (!(await auth.requestCode(phone, req.ip))) return tooMany();
         res.json({ success: true });
     } catch (error) {
         console.error('Could not send the login code:', error.message);

@@ -624,18 +624,27 @@
                 <small style="color: #888; display: block; margin-top: 5px;">Start with + and your country code, for example +44 or +972</small>
             </div>
 
-            <button type="submit" class="btn btn-primary">📱 Text me a code</button>
+            <button type="submit" class="btn btn-primary">📱 Get a login code</button>
             <p style="color: #888; font-size: 14px; text-align: center;">New here? We'll create your account next.</p>
         </form>
 
         <form id="codeForm" style="display: none;">
+            <div id="whatsappStep" style="display: none; text-align: center; margin-bottom: 24px;">
+                <p style="margin-bottom: 14px;"><strong>1.</strong> Send us the message that is ready for you in WhatsApp. We answer with your code.</p>
+                <a id="whatsappLink" class="btn btn-primary" target="_blank" rel="noopener"
+                   style="display: block; background: #1f7a48; text-decoration: none;">💬 Open WhatsApp</a>
+                <small style="color: #aaa; display: block; margin: 10px 0 20px;">Send it as it is, from the WhatsApp of
+                    <strong id="whatsappFrom"></strong>. Our number is <span id="whatsappNumber"></span>.</small>
+                <p><strong>2.</strong> Come back here and type the code.</p>
+            </div>
             <div class="form-group">
-                <label>Enter the 6-digit code sent to <strong id="codePhone"></strong></label>
+                <label for="loginCode">Enter the 6-digit code sent to <strong id="codePhone"></strong></label>
                 <input type="text" id="loginCode" inputmode="numeric" autocomplete="one-time-code"
                        pattern="[0-9]{6}" maxlength="6" placeholder="123456" required>
             </div>
 
             <button type="submit" class="btn btn-primary">🔐 Log in</button>
+            <button type="button" class="btn btn-secondary" id="textInstead" onclick="requestCode(document.getElementById('codePhone').textContent, 'sms')">No WhatsApp? Text me the code</button>
             <button type="button" class="btn btn-secondary" onclick="showPhoneStep()">Use another number / resend</button>
         </form>
 
@@ -1188,6 +1197,7 @@
                 localStorage.removeItem('rubisos_user');
                 localStorage.removeItem('rubisos_token');
                 showScreen('screen-login');
+                resumeLogin();
                 if (sessionStorage.getItem('rubisos_expired')) {
                     sessionStorage.removeItem('rubisos_expired');
                     showToast('Your session has ended. Please log in again.', 'error', 6000);
@@ -1526,29 +1536,57 @@
             return data;
         }
 
-        // Login step 1: text a code to the phone
+        // Login step 1: get a code, by answering our WhatsApp message or by text
         async function handleRequestCode(e) {
             e.preventDefault();
-            const phone = document.getElementById('loginPhone').value.replace(/[\s().-]/g, '');
+            await requestCode(document.getElementById('loginPhone').value.replace(/[\s().-]/g, ''));
+        }
 
+        async function requestCode(phone, via) {
             try {
-                const data = await api('/api/auth/request-code', { method: 'POST', body: { phone } });
+                const data = await api('/api/auth/request-code', { method: 'POST', body: { phone, via } });
                 if (!data.success) {
                     showToast(data.error, 'error');
                     return;
                 }
-                document.getElementById('codePhone').textContent = phone;
-                document.getElementById('loginCode').value = '';
-                document.getElementById('loginForm').style.display = 'none';
-                document.getElementById('codeForm').style.display = 'block';
-                document.getElementById('loginCode').focus();
+                const { whatsapp, canText } = data;
+                // The phone may close this page while WhatsApp is open
+                if (whatsapp) localStorage.setItem(PENDING_LOGIN, JSON.stringify({ phone, whatsapp, canText, at: Date.now() }));
+                else localStorage.removeItem(PENDING_LOGIN);
+                showCodeStep({ phone, whatsapp, canText });
             } catch (error) {
                 console.error('Code request failed:', error);
                 showToast('Network error. Please try again.', 'error');
             }
         }
 
+        const PENDING_LOGIN = 'rubisos_pending_login';
+
+        function showCodeStep({ phone, whatsapp, canText }) {
+            document.getElementById('codePhone').textContent = phone;
+            document.getElementById('loginCode').value = '';
+            document.getElementById('loginForm').style.display = 'none';
+            document.getElementById('codeForm').style.display = 'block';
+            document.getElementById('whatsappStep').style.display = whatsapp ? 'block' : 'none';
+            document.getElementById('textInstead').style.display = whatsapp && canText ? 'block' : 'none';
+            if (whatsapp) {
+                document.getElementById('whatsappLink').href = whatsapp.url;
+                document.getElementById('whatsappFrom').textContent = phone;
+                document.getElementById('whatsappNumber').textContent = whatsapp.number;
+            } else {
+                document.getElementById('loginCode').focus();
+            }
+        }
+
+        // Back from WhatsApp, on a page that was loaded again
+        function resumeLogin() {
+            const pending = JSON.parse(localStorage.getItem(PENDING_LOGIN) || 'null');
+            if (pending && Date.now() - pending.at < 10 * 60 * 1000) showCodeStep(pending);
+            else localStorage.removeItem(PENDING_LOGIN);
+        }
+
         function showPhoneStep() {
+            localStorage.removeItem(PENDING_LOGIN);
             document.getElementById('codeForm').style.display = 'none';
             document.getElementById('loginForm').style.display = 'block';
         }

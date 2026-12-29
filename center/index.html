@@ -15,9 +15,12 @@
         <label for="phone">Phone number</label>
         <div class="row">
             <input id="phone" type="tel" autocomplete="tel" placeholder="+447700900123" required>
-            <button id="requestCode" type="button">Send code</button>
+            <button id="requestCode" type="button">Get code</button>
         </div>
-        <label for="code">Code from the text message</label>
+        <p id="whatsapp" hidden><a id="whatsappLink" class="call" target="_blank" rel="noopener">💬 Open WhatsApp</a>
+            Send us the message that is ready there, from the phone above. We answer with your code.
+            <button id="textInstead" type="button">No WhatsApp? Text me the code</button></p>
+        <label for="code">6-digit code</label>
         <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
         <label for="password">Center password</label>
         <input id="password" type="password" autocomplete="current-password" required>
