@@ -128,3 +128,8 @@ test('the position is refreshed when the app is reopened', async t => {
     });
     await page.waitForFunction(lat => Math.abs(currentLocation.lat - lat) < 0.0001, kmNorth(1).latitude);
 });
+
+test('an ETA is never 0 minutes', async t => {
+    const { helper } = await start(t, 'Pam', 'Quin', 0.1);
+    assert.equal(await helper.textContent('#navETA'), '1 min');
+});
