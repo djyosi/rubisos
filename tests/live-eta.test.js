@@ -41,6 +41,7 @@ async function start(t, senderName, helperName, km) {
     await sender.click('.alert-type-btn[data-type=medical]');
     await sender.click('#sendAlertConfirm');
     await helper.click('#acceptAlertBtn');
+    await helper.locator('#navigationModal.active').waitFor(); // the sender can know before the helper does
     const entry = sender.locator('#respondersList .responder-item', { hasText: helperName });
     await entry.waitFor();
     return { sender, helper, entry };
