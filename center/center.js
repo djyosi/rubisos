@@ -8,6 +8,12 @@ const SITUATIONS = {
     arrived: '🟢 Helper has arrived',
     ended: 'Ended'
 };
+const END_REASONS = {
+    safe: 'the caller is safe',
+    'emergency-services': 'the emergency services are there',
+    'false-alarm': 'it was a false alarm',
+    other: 'another reason'
+};
 const EVENTS = {
     sent: (e, name) => `${name} sent the SOS. ${e.count} alerted`,
     widened: e => `Nobody was coming: ${e.count} more alerted further away`,
@@ -20,6 +26,11 @@ const EVENTS = {
     'still-needs-help': (e, name) => `${name} still needs help`,
     'wants-more': (e, name) => `${name} asked for more helpers`,
     'ended-by-helper': e => `${e.name} ended the alert`,
+    'ended-by-team': e => `${e.by} ended the alert: ${END_REASONS[e.why]}${e.text ? `. ${e.text}` : ''}`,
+    handling: e => `${e.by} is handling this`,
+    'not-handling': e => `${e.by} stopped handling this`,
+    'team-asked': e => `${e.by} alerted helpers within ${e.radiusKm} km: ${e.count} asked`,
+    note: e => `📝 ${e.by}: ${e.text}`,
     reopened: (e, name) => `${name} still needs help and reopened the alert`,
     confirmed: (e, name) => `${name} confirmed that it is over`,
     safe: (e, name) => `${name} says they are safe`,
@@ -32,6 +43,8 @@ let socket = null;
 let overview = null;
 let details = null;
 let openId = null;
+let myPhone = null;
+const drafts = new Map(); // alertId -> a note that was not saved yet
 let receivedAt = 0;
 let detailsAt = 0;
 
@@ -99,7 +112,11 @@ function showLogin() {
     // Nothing about anyone stays on the screen
     overview = details = openId = null;
     seen.clear();
-    [$('alerts'), $('recent'), $('details'), $('logEntries')].forEach(element => element.replaceChildren());
+    drafts.clear();
+    clearActions();
+    closeStatistics();
+    $('actions').hidden = true;
+    [$('alerts'), $('recent'), $('summary'), $('history'), $('logEntries')].forEach(element => element.replaceChildren());
     $('log').close();
     $('desk').hidden = true;
     $('loginForm').hidden = false;
@@ -145,10 +162,13 @@ function playSound() {
 function checkSound() {
     if (!overview) return;
     let isNeeded = false;
-    overview.alerts.forEach(({ alertId, situation }) => {
+    const active = new Set(overview.alerts.map(a => a.alertId));
+    seen.forEach((_, alertId) => { if (!active.has(alertId)) seen.delete(alertId); }); // sounds again when reopened
+    overview.alerts.forEach(({ alertId, situation, handler }) => {
         const before = seen.get(alertId);
         const isWorse = before?.situation !== situation && ['nobody', 'silent'].includes(situation);
-        const isWaiting = situation === 'nobody' && before && Date.now() - before.soundedAt >= REMIND_AFTER * 1000;
+        const isWaiting = situation === 'nobody' && !handler?.isHere && before && Date.now() - before.soundedAt >= REMIND_AFTER * 1000;
+        if (!before) closeStatistics(); // a new alert must be seen
         const sounds = !before || isWorse || isWaiting;
         isNeeded = isNeeded || sounds;
         seen.set(alertId, { situation, soundedAt: sounds ? Date.now() : before.soundedAt });
@@ -220,6 +240,7 @@ function makeCard(alert) {
         make('strong', '', `${describeType(alert)}: ${alert.senderName}`),
         make('span', '', alert.location.address), age
     );
+    if (alert.handler) card.append(make('span', 'handler', describeHandler(alert.handler)));
     card.onclick = () => openAlert(alert.alertId);
     return card;
 }
@@ -239,23 +260,46 @@ function drawLists() {
     document.title = `${alone ? `(${alone}) ` : ''}rubiSOS Emergency Center`;
 }
 
-function openAlert(alertId) {
+function describeHandler({ phone, name, isHere }) {
+    if (phone === myPhone) return '👤 You are handling this';
+    return `👤 ${name} is handling this${isHere ? '' : ', but is not connected'}`;
+}
+
+function clearActions() {
+    [$('note'), $('why'), $('endText')].forEach(field => { field.value = ''; });
+    $('radius').value = '3';
+    $('ending').open = false;
+    $('result').textContent = '';
+}
+
+// A note that is being written stays with its own alert
+function switchTo(alertId) {
+    if (openId) drafts.set(openId, $('note').value);
+    clearActions();
+    $('actions').hidden = true;
+    $('history').replaceChildren();
     openId = alertId;
+    $('note').value = drafts.get(alertId) || '';
+}
+
+function openAlert(alertId) {
+    if (alertId !== openId) switchTo(alertId);
     details = null;
     socket?.emit('open-alert', { alertId });
     const alert = [...overview.alerts, ...overview.recent].find(a => a.alertId === alertId);
     $('details').hidden = false;
-    $('details').replaceChildren(make('p', 'muted', 'Loading…'));
+    $('summary').replaceChildren(make('p', 'muted', 'Loading…'));
     drawLists();
     map.invalidateSize();
     if (alert) map.setView(alert.location, Math.max(map.getZoom(), 14));
 }
 
 function closeAlert() {
-    openId = details = null;
+    switchTo(null);
+    details = null;
     socket?.emit('close-alert');
     $('details').hidden = true;
-    $('details').replaceChildren();
+    $('summary').replaceChildren();
     drawLists();
     map.invalidateSize();
 }
@@ -291,7 +335,7 @@ function drawDetails() {
         timeline.append(item);
     });
 
-    $('details').replaceChildren(
+    $('summary').replaceChildren(
         close,
         make('div', `situation ${alert.situation}`, SITUATIONS[alert.situation]),
         make('h2', 'name', alert.senderName),
@@ -299,13 +343,65 @@ function drawDetails() {
         makeCall(alert.senderPhone, `📞 Call ${alert.senderPhone}`, 'call'),
         make('p', '', alert.description || 'No description'),
         make('div', '', alert.location.address),
-        ...(alert.location.isOld ? [make('p', 'old-position', '⚠️ This position is older and may be wrong. Call to check.')] : []), map,
+        ...(alert.location.isOld ? [make('p', 'old-position', '⚠️ This position is older and may be wrong. Call to check.')] : []), map
+    );
+    drawActions(alert);
+    $('history').replaceChildren(
         make('h2', '', `Helpers (${alert.notified} alerted within ${alert.radiusKm} km)`),
         alert.responders.length ? helpers : make('p', 'muted', 'Nobody'),
         make('h2', '', 'What happened'),
         alert.timeline.length ? timeline : make('p', 'muted', 'Not recorded for this older alert')
     );
 }
+
+function drawActions({ situation, handler }) {
+    const isMine = handler?.phone === myPhone;
+    $('actions').hidden = false;
+    $('activeActions').hidden = $('ending').hidden = situation === 'ended';
+    $('handler').textContent = handler ? describeHandler(handler) : 'Nobody in the center is handling this yet';
+    $('handle').textContent = isMine ? 'Stop handling this' : handler ? 'Take over' : "I'm handling this";
+    $('handle').className = handler ? '' : 'primary';
+}
+
+// Asks the server to do something with the open alert. Resolves with its answer.
+async function act(action, data, describe) {
+    const alertId = openId;
+    $('result').textContent = 'One moment…';
+    const fields = $('actions').querySelectorAll('button');
+    fields.forEach(button => { button.disabled = true; });
+    let answer;
+    try {
+        answer = await socket.timeout(8000).emitWithAck(action, { alertId, ...data });
+    } catch {
+        answer = { success: false, error: 'No confirmation from the server. Check below whether it worked before you try again.' };
+    }
+    fields.forEach(button => { button.disabled = false; });
+    if (alertId === openId) $('result').textContent = answer.success ? describe(answer) : `⚠️ ${answer.error}`;
+    return { ...answer, isOpen: alertId === openId, alertId };
+}
+
+$('handle').onclick = () => {
+    const current = details?.handler?.phone || null;
+    const isHandling = current !== myPhone;
+    act('handle', { isHandling, instead: current }, () => '');
+};
+$('askForm').onsubmit = event => {
+    event.preventDefault();
+    act('ask-more', { radiusKm: Number($('radius').value) }, ({ count }) => (
+        count === 0 ? '⚠️ There is nobody else to alert within this distance.' : `${count} ${count === 1 ? 'helper' : 'helpers'} asked.`
+    ));
+};
+$('noteForm').onsubmit = async event => {
+    event.preventDefault();
+    const { success, isOpen, alertId } = await act('add-note', { text: $('note').value }, () => 'Note saved.');
+    if (!success) return;
+    if (isOpen) $('note').value = '';
+    else drafts.delete(alertId);
+};
+$('endForm').onsubmit = event => {
+    event.preventDefault();
+    act('end-alert', { why: $('why').value, text: $('endText').value }, () => 'The alert has ended.');
+};
 
 $('showLog').onclick = async () => {
     const { success, entries, error } = await call('GET', '/api/center/log');
@@ -340,6 +436,7 @@ function openDesk() {
         showProblem(true);
         if (reason === 'io server disconnect') socket.connect(); // tells whether the login ran out
     });
+    socket.on('me', ({ phone }) => { myPhone = phone; });
     socket.on('overview', data => {
         overview = data;
         receivedAt = Date.now();

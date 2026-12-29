@@ -68,8 +68,7 @@ test('the caller is followed while the alert is active, and nobody else sees it'
     assert.equal(await sender.evaluate(() => locationWatch !== null), true);
     await sender.click('#safeBtn');
     await helper.locator('#findModal.active').waitFor({ state: 'detached' });
-    assert.equal(await sender.evaluate(() => locationWatch), null);
-    assert.equal(await helper.evaluate(() => locationWatch), null);
+    for (const page of [sender, helper]) await page.waitForFunction(() => locationWatch === null);
 });
 
 test('when the caller moves far, the directions follow; a poor GPS reading changes nothing', async t => {

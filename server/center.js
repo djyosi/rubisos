@@ -3,6 +3,8 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const GeoService = require('./services/geolocation');
+const push = require('./services/push');
+const { describeStatistics, isTimeZone, PERIODS } = require('./center-statistics');
 const { createSessions, readToken, isValidPhone } = require('./services/auth');
 
 const HOUR = 60 * 60 * 1000;
@@ -13,6 +15,10 @@ const SHOW_LOCATIONS_FOR = 24 * HOUR;
 const MAX_ENDED = 20;
 const MAX_LOG = 200;
 const UPDATE_EVERY = 1000;
+const ASK_DISTANCES = [3, 10, 25]; // km
+const ASK_AGAIN_AFTER = 30 * 1000; // every time, helpers' phones ring
+const END_REASONS = ['safe', 'emergency-services', 'false-alarm', 'other'];
+const TEAM = 'The rubiSOS team';
 const REPEAT_EVERY = 10000; // even without news, so that the screen can tell it is still live
 
 // The most urgent first
@@ -31,7 +37,9 @@ const isSameText = (a, b) => {
     return typeof a === 'string' && crypto.timingSafeEqual(hash(a), hash(b));
 };
 
-function createCenter({ app, io, auth, users, alerts, sessions, log }) {
+function createCenter({
+    app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, cleanText
+}) {
     const operators = (process.env.OPERATOR_PHONES || '').split(',')
         .map(phone => phone.replace(/[^\d+]/g, '')).filter(isValidPhone);
     const password = process.env.CENTER_PASSWORD || '';
@@ -50,6 +58,16 @@ function createCenter({ app, io, auth, users, alerts, sessions, log }) {
 
     // ---- What operators see ----
 
+    const nameOperator = (phone) => users.get(phone)?.name || `Operator ${phone.slice(-3)}`;
+    const isHere = (phone) => Array.from(center.sockets.values()).some(socket => socket.data.phone === phone);
+
+    // The operator who takes care of this alert, if any
+    const describeHandler = ({ status, handledBy }) => (
+        status === 'active' && handledBy
+            ? { phone: handledBy, name: nameOperator(handledBy), isHere: isHere(handledBy) }
+            : null
+    );
+
     // Phone numbers and descriptions are shown, and recorded, only once an alert is opened
     const describeAlert = (alert) => ({
         alertId: alert.alertId,
@@ -58,6 +76,7 @@ function createCenter({ app, io, auth, users, alerts, sessions, log }) {
         senderName: alert.senderName,
         location: { lat: alert.location.lat, lng: alert.location.lng, address: alert.location.address, isOld: Boolean(alert.location.oldSince) },
         responderCount: alert.responders.length,
+        handler: describeHandler(alert),
         secondsAgo: secondsSince(alert.createdAt)
     });
 
@@ -83,12 +102,14 @@ function createCenter({ app, io, auth, users, alerts, sessions, log }) {
     function describeOverview() {
         const all = Array.from(alerts.values());
         const active = all.filter(a => a.status === 'active');
-        const endedAt = (alert) => alert.timeline.at(-1)?.at || alert.createdAt.getTime();
+        // A note can be added later
+        const endedAt = (alert) => alert.timeline.findLast(e => e.type !== 'note')?.at || alert.createdAt.getTime();
         return {
             alerts: active
                 .sort((a, b) => a.createdAt - b.createdAt)
                 .map(describeAlert)
-                .sort((a, b) => URGENCY.indexOf(a.situation) - URGENCY.indexOf(b.situation)),
+                .sort((a, b) => URGENCY.indexOf(a.situation) - URGENCY.indexOf(b.situation)
+                    || Boolean(a.handler) - Boolean(b.handler)),
             recent: all
                 .filter(a => a.status !== 'active' && Date.now() - endedAt(a) < SHOW_ENDED_FOR)
                 .sort((a, b) => endedAt(b) - endedAt(a))
@@ -161,6 +182,99 @@ function createCenter({ app, io, auth, users, alerts, sessions, log }) {
         res.json({ success: true, entries });
     });
 
+    app.get('/api/center/statistics', requireOperator, (req, res) => {
+        const days = Number(req.query.days);
+        const { zone } = req.query;
+        if (!PERIODS.includes(days) || typeof zone !== 'string' || !isTimeZone(zone)) {
+            return res.status(400).json({ success: false, error: 'This period is not valid' });
+        }
+        record(req.session.phone, 'opened the statistics');
+        res.json({ success: true, statistics: describeStatistics({ alerts, users, days, zone }) });
+    });
+
+    // ---- What operators do ----
+
+    // Each returns what to answer, or throws a Refusal with the reason
+    class Refusal extends Error {}
+    const needActive = (alert) => {
+        if (alert.status !== 'active') throw new Refusal('This alert has already ended');
+    };
+
+    const ACTIONS = {
+        // instead: the phone of the operator this one takes over from, so that two cannot take it at once
+        handle(alert, operator, { isHandling, instead = null }) {
+            needActive(alert);
+            const current = alert.handledBy || null;
+            if (isHandling === true) {
+                if (current === operator) return {};
+                if (current !== instead) throw new Refusal(`${current ? nameOperator(current) : 'Nobody'} is handling this now`);
+                alert.handledBy = operator;
+            } else {
+                if (current !== operator) throw new Refusal('You are not handling this alert');
+                alert.handledBy = null;
+            }
+            note(alert, operator, isHandling === true ? 'handling' : 'not-handling');
+            record(operator, `${isHandling === true ? 'started' : 'stopped'} handling the alert`, describeSubject(alert));
+            return {};
+        },
+
+        'ask-more'(alert, operator, { radiusKm }) {
+            needActive(alert);
+            if (!ASK_DISTANCES.includes(radiusKm)) throw new Refusal('This distance is not valid');
+            if (Date.now() - (alert.askedAt || 0) < ASK_AGAIN_AFTER) {
+                throw new Refusal('Helpers were alerted a moment ago. Give them half a minute to answer.');
+            }
+            alert.askedAt = Date.now();
+            const count = askForMore(alert, radiusKm);
+            note(alert, operator, 'team-asked', { count, radiusKm: alert.radiusKm });
+            record(operator, 'alerted more helpers for the alert', describeSubject(alert));
+            updateSender(alert);
+            return { count };
+        },
+
+        'add-note'(alert, operator, { text }) {
+            const clean = cleanText(text, 1000);
+            if (!clean) throw new Refusal('The note is empty');
+            note(alert, operator, 'note', { text: clean });
+            record(operator, 'added a note to the alert', describeSubject(alert));
+            return {};
+        },
+
+        'end-alert'(alert, operator, { why, text }) {
+            needActive(alert);
+            const clean = cleanText(text, 1000);
+            if (!END_REASONS.includes(why)) throw new Refusal('Choose a reason');
+            if (why === 'other' && !clean) throw new Refusal('Write down the reason');
+            alert.endedBy = TEAM; // the caller is asked whether that is right, and can reopen the alert
+            alert.handledBy = null;
+            endAlert(alert, { reason: 'team', why, by: nameOperator(operator), text: clean });
+            record(operator, 'ended the alert', describeSubject(alert));
+            updateSender(alert);
+            push.pushTo(users.get(alert.senderPhone), {
+                title: `✅ ${TEAM} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.', alertId: alert.alertId
+            });
+            return {};
+        }
+    };
+    const note = (alert, operator, type, details = {}) => (
+        alert.timeline.push({ type, at: Date.now(), by: nameOperator(operator), ...details })
+    );
+    const describeSubject = (alert) => ({ alertId: alert.alertId, subject: alert.senderName });
+
+    function act(socket, action, data, ack) {
+        const answer = (result) => { if (typeof ack === 'function') ack(result); };
+        try {
+            if (!getSession(socket.data.token)) throw new Refusal('Please log in again');
+            const alert = alerts.get(data?.alertId);
+            if (!alert) throw new Refusal('Alert not found');
+            answer({ success: true, ...ACTIONS[action](alert, socket.data.phone, data) });
+            sendDetails(socket);
+        } catch (error) {
+            if (!(error instanceof Refusal)) console.error(`Center action ${action} failed:`, error);
+            answer({ success: false, error: error instanceof Refusal ? error.message : 'Something went wrong. Please try again.' });
+        }
+    }
+
     // ---- Live connection ----
 
     const center = io.of('/center');
@@ -189,7 +303,9 @@ function createCenter({ app, io, auth, users, alerts, sessions, log }) {
     }
 
     center.on('connection', socket => {
+        socket.emit('me', { phone: socket.data.phone });
         send(socket, 'overview', describeOverview());
+        Object.keys(ACTIONS).forEach(action => socket.on(action, (data, ack) => act(socket, action, data, ack)));
         socket.on('open-alert', data => {
             const alert = alerts.get(data?.alertId);
             if (!alert) return;

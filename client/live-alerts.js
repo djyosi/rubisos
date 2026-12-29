@@ -22,6 +22,7 @@ function loadSavedResponses() {
 function saveResponse(alertId, response) {
     myResponses.set(alertId, response);
     localStorage.setItem('rubisos_responses', JSON.stringify(Array.from(myResponses.entries())));
+    renderLiveAlerts();
 }
 
 // Load ALL active alerts (not filtered by location)

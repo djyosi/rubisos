@@ -206,6 +206,7 @@ function correctLocation(alert, position) {
         if (helper) emitTo(phone, 'alert-moved', describeRequest(alert, helper));
     });
     if (needsHelpers(alert)) alertNearest(alert); // other people may be near the right place
+    updateSender(alert);
     lookUpAddress(alert);
 }
 
@@ -213,7 +214,9 @@ function correctLocation(alert, position) {
 const record = (alert, type, details = {}) => alert.timeline.push({ type, at: Date.now(), ...details });
 
 // Alerts everyone within this distance who was not alerted before. Returns how many that was.
-function alertHelpers(alert, radiusKm) {
+// The distance never shrinks: the emergency center may have made it larger.
+function alertHelpers(alert, wantedKm) {
+    const radiusKm = Math.max(wantedKm, alert.radiusKm || 0);
     alert.radiusKm = radiusKm;
     const before = alert.recipients.length;
 
@@ -248,7 +251,7 @@ function alertHelpers(alert, radiusKm) {
 
 // Also after a restart, when part of the waiting time has passed
 function scheduleWidening(alert) {
-    if (alert.status !== 'active' || alert.radiusKm === WIDE_KM) return;
+    if (alert.status !== 'active' || alert.radiusKm >= WIDE_KM) return;
     // At least a few seconds, so that helpers can reconnect after a restart
     const wait = Math.max(alert.createdAt.getTime() + WIDEN_AFTER_MS - Date.now(), 3000);
     setTimeout(() => widenAlert(inMemoryAlerts.get(alert.alertId)), wait).unref();
@@ -288,7 +291,7 @@ function describeMedical(alert) {
 
 // Nobody close by is coming: ask people further away
 function widenAlert(alert) {
-    if (alert.status !== 'active' || alert.responders.length > 0 || alert.radiusKm === WIDE_KM) return;
+    if (alert.status !== 'active' || alert.responders.length > 0 || alert.radiusKm >= WIDE_KM) return;
     const helpersNotified = alertHelpers(alert, WIDE_KM);
     record(alert, 'widened', { count: helpersNotified });
     console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
@@ -349,7 +352,7 @@ function announceEnough(alert) {
 }
 
 // Asks everyone in the wider area, also those who were asked before. Returns how many were asked.
-function askEveryone(alert) {
+function askEveryone(alert, radiusKm = WIDE_KM) {
     const undecided = findUndecided(alert);
     undecided.forEach(phone => {
         const helper = inMemoryUsers.get(phone);
@@ -358,13 +361,13 @@ function askEveryone(alert) {
         push.pushTo(helper, { title: '🆘 Help is still needed', body: describeNeed(alert), alertId: alert.alertId });
     });
     alert.toldEnough = false;
-    return undecided.length + alertHelpers(alert, WIDE_KM);
+    return undecided.length + alertHelpers(alert, radiusKm);
 }
 
-function askForMore(alert) {
+function askForMore(alert, radiusKm) {
     alert.helpersWanted = alert.responders.length + ENOUGH_HELPERS;
     alert.arrivalIsEnough = false;
-    return askEveryone(alert);
+    return askEveryone(alert, radiusKm);
 }
 
 // What the sender sees about their own alert, and the question we have for them:
@@ -381,7 +384,7 @@ function describeOwnAlert(alert) {
         endedBy: alert.endedBy || null,
         canAskMore: !needsHelpers(alert),
         helpersNotified: alert.recipients.length,
-        isWidened: alert.radiusKm === WIDE_KM,
+        isWidened: alert.radiusKm >= WIDE_KM,
         hasOldLocation: Boolean(alert.location.oldSince),
         description: alert.description
     };
@@ -438,14 +441,20 @@ function checkSender(alert) {
 
 // What someone who was coming, or is there, has to know when the alert is over
 function describeEnd(alert, helper) {
-    const { reason, helperName } = alert.end;
+    const { reason, helperName, why } = alert.end;
     const name = alert.senderName;
     // Someone may be forced to say that all is well
     const isDangerous = Boolean(ALERT_TYPES[alert.type].warning) && reason !== 'ended';
     const title = {
         safe: isDangerous ? `${name} says they are safe` : `${name} is safe`,
         'false-alarm': isDangerous ? `${name} says it was a false alarm` : 'It was a false alarm',
-        ended: `${helperName} is with ${name} and ended the alert`
+        ended: `${helperName} is with ${name} and ended the alert`,
+        team: {
+            safe: `The rubiSOS team says ${name} is safe`,
+            'emergency-services': `The emergency services are helping ${name}`,
+            'false-alarm': 'The rubiSOS team says it was a false alarm',
+            other: `The rubiSOS team ended the alert of ${name}`
+        }[why]
     }[reason];
     const advice = isDangerous ? 'If something feels wrong, call them or the police. ' : '';
     return {
@@ -468,7 +477,7 @@ function findUnreadEnd(phone) {
 function describeWhoKnows(alert) {
     return {
         alertId: alert.alertId,
-        reason: alert.end.reason,
+        reason: alert.end.reason === 'team' ? 'ended' : alert.end.reason,
         helpers: alert.responders.map(({ name, phone, knowsEnd }) => ({ name, phone, knowsEnd: Boolean(knowsEnd) }))
     };
 }
@@ -480,13 +489,15 @@ function findWhoKnows(phone) {
     return isShown ? describeWhoKnows(alert) : null;
 }
 
-// end: { reason: 'safe', 'false-alarm' or 'ended', helperName and helperPhone of the helper who ended it }
+// end: { reason: 'safe', 'false-alarm', 'ended' or 'team' }, with helperName and helperPhone of the helper who
+// ended it, or with why, by and text from the emergency center
 function endAlert(alert, end) {
     alert.status = end.reason === 'false-alarm' ? 'cancelled' : 'resolved';
     alert.isAsking = false;
     alert.isUnanswered = false;
     alert.end = end;
     if (end.reason === 'ended') record(alert, 'ended-by-helper', { name: end.helperName });
+    else if (end.reason === 'team') record(alert, 'ended-by-team', { by: end.by, why: end.why, text: end.text });
     else record(alert, end.reason);
 
     alert.responders.forEach(helper => {
@@ -781,7 +792,8 @@ app.use('/api/users', account.users);
 app.use('/api/alerts', account.alerts);
 
 createCenter({
-    app, io, auth, users: inMemoryUsers, alerts: inMemoryAlerts, sessions: centerSessions, log: centerLog
+    app, io, auth, users: inMemoryUsers, alerts: inMemoryAlerts, sessions: centerSessions, log: centerLog,
+    endAlert, askForMore, updateSender, cleanText
 });
 
 // ============ SOCKET.IO ============
@@ -1011,7 +1023,6 @@ io.on('connection', (socket) => {
             }
             if (alert.location.oldSince) {
                 correctLocation(alert, location);
-                updateSender(alert);
                 console.log(`📍 The position of alert ${alert.alertId} was corrected`);
             }
             reply(ack, 'location-corrected', { success: true, alertId: alert.alertId });
