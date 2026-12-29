@@ -289,6 +289,7 @@ test('on screen: the pop-up closes when enough people are helping, also after be
     // Live Alerts still shows it, without offering to join
     await online.evaluate(() => navigateTo('live-alerts'));
     await online.click('#liveAlertsList .stat-card');
-    await online.locator('#incidentEnough').waitFor();
-    assert.equal(await online.locator('#incidentResponseButtons').isVisible(), false);
+    await online.locator('#alertEnough').waitFor();
+    assert.equal(await online.locator('#acceptAlertBtn').isVisible(), false);
+    await online.click('#closeAlertBtn');
 });

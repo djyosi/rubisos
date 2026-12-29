@@ -38,6 +38,7 @@ const whatsapp = createWhatsApp();
 app.use('/api/whatsapp/webhook', whatsapp.createWebhook(message => answerLogin(message)));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, '../client')));
+app.use('/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/dist')));
 
 const inMemoryUsers = new Map();
 const inMemoryAlerts = new Map();
@@ -109,7 +110,8 @@ function describeUser(user) {
         canReceiveAlerts: user.canReceiveAlerts !== false,
         pushEnabled: user.pushEnabled !== false,
         alertTypes: user.alertTypes || Object.keys(ALERT_TYPES),
-        age: Math.floor((new Date() - user.dateOfBirth) / 31536000000)
+        shareMedical: Boolean(user.shareMedical),
+        age: user.dateOfBirth ? Math.floor((new Date() - user.dateOfBirth) / 31536000000) : null
     };
 }
 
@@ -134,6 +136,10 @@ function describeNeed(alert, distance) {
 // An SOS never waits long for GPS, so it can go out with an older position until the right one is found
 const OLD_POSITION_SECONDS = 30;
 const MOVED_KM = 0.05; // less than this is no news for helpers
+const MOVED_FAR_KM = 0.1; // the caller went somewhere else, so the directions have to follow
+const GOOD_ACCURACY = 50; // metres
+const TELL_MOVED_EVERY = 2 * 60 * 1000; // ms between push messages about a caller who keeps moving
+const livePositions = new WeakMap(); // alert -> where its caller is now; not kept in the database
 
 function createLocation({ lat, lng }, ageSeconds = 0) {
     return {
@@ -174,14 +180,18 @@ function alertNearest(alert) {
     else scheduleWidening(alert);
 }
 
-// The right position of an alert that went out with an older one
+// The right position of an alert that went out with an older one, or whose caller moved
 function correctLocation(alert, position) {
+    const isCorrection = Boolean(alert.location.oldSince);
     const { km } = GeoService.describeTrip(position, alert.location);
     alert.location = createLocation(position);
     alert.streetAddress = null;
-    record(alert, 'located');
+    livePositions.set(alert, { ...position, at: Date.now() });
+    if (isCorrection) record(alert, 'located');
 
-    const message = `${alert.senderName} is somewhere else than we told you. Open the directions again.`;
+    const message = `${alert.senderName} ${isCorrection ? 'is somewhere else than we told you' : 'has moved'}. Open the directions again.`;
+    const sendsPush = isCorrection || Date.now() - (alert.toldMovedAt || 0) > TELL_MOVED_EVERY;
+    if (sendsPush) alert.toldMovedAt = Date.now();
     alert.responders.forEach(responder => {
         const helper = inMemoryUsers.get(responder.phone);
         if (!helper) return;
@@ -189,7 +199,7 @@ function correctLocation(alert, position) {
         Object.assign(responder, { distance: trip.km, eta: trip.eta.minutes });
         const hasMoved = km > MOVED_KM;
         emitTo(responder.phone, 'journey-moved', { journey: describeJourney(alert, helper), message: hasMoved ? message : '' });
-        if (hasMoved) push.pushTo(helper, { title: '📍 New position', body: message, alertId: alert.alertId });
+        if (hasMoved && sendsPush) push.pushTo(helper, { title: '📍 New position', body: message, alertId: alert.alertId });
     });
     findUndecided(alert).forEach(phone => {
         const helper = inMemoryUsers.get(phone);
@@ -244,6 +254,38 @@ function scheduleWidening(alert) {
     setTimeout(() => widenAlert(inMemoryAlerts.get(alert.alertId)), wait).unref();
 }
 
+// Where the caller is now, for the people helping them and nobody else
+function describeCaller(alert) {
+    const { lat, lng, accuracy, at } = livePositions.get(alert)
+        || { ...alert.location, at: alert.location.oldSince || alert.createdAt.getTime() };
+    return { lat, lng, accuracy, secondsAgo: Math.max(0, Math.round((Date.now() - at) / 1000)) };
+}
+
+function followCaller(caller) {
+    const alert = Array.from(inMemoryAlerts.values())
+        .filter(a => a.status === 'active' && a.senderPhone === caller.phone)
+        .pop();
+    if (!alert) return;
+    const position = cleanLocation(caller.currentLocation);
+    livePositions.set(alert, { ...position, at: Date.now() });
+
+    const { km } = GeoService.describeTrip(position, alert.location);
+    const isGood = position.accuracy === undefined || position.accuracy <= GOOD_ACCURACY;
+    if (alert.location.oldSince || (isGood && km > MOVED_FAR_KM)) correctLocation(alert, position);
+    alert.responders.forEach(({ phone }) => {
+        emitTo(phone, 'caller-position', { alertId: alert.alertId, caller: describeCaller(alert) });
+    });
+}
+
+// What the caller agreed to share with people who are coming, or null
+function describeMedical(alert) {
+    const caller = inMemoryUsers.get(alert.senderPhone);
+    if (!caller?.shareMedical) return null;
+    const { bloodType = '', medicalNotes: notes = '', emergencyContact } = caller;
+    const contact = emergencyContact?.phone ? emergencyContact : null;
+    return bloodType || notes || contact ? { bloodType, notes, contact } : null;
+}
+
 // Nobody close by is coming: ask people further away
 function widenAlert(alert) {
     if (alert.status !== 'active' || alert.responders.length > 0 || alert.radiusKm === WIDE_KM) return;
@@ -254,11 +296,12 @@ function widenAlert(alert) {
     updateSender(alert);
 }
 
-// Other people who are online within the distance alerts can reach
+// Other people within the distance alerts can reach, who would get one
 function findNearby(user) {
     if (!user.currentLocation) return [];
     return Array.from(inMemoryUsers.values()).filter(other => {
-        if (other === user || !other.isOnline) return false;
+        const isReachable = other.isOnline || push.canPush(other);
+        if (other === user || !isReachable || other.canReceiveAlerts === false) return false;
         const { km } = GeoService.describeTrip(other.currentLocation, user.currentLocation);
         return km !== null && km <= WIDE_KM;
     });
@@ -339,7 +382,8 @@ function describeOwnAlert(alert) {
         canAskMore: !needsHelpers(alert),
         helpersNotified: alert.recipients.length,
         isWidened: alert.radiusKm === WIDE_KM,
-        hasOldLocation: Boolean(alert.location.oldSince)
+        hasOldLocation: Boolean(alert.location.oldSince),
+        description: alert.description
     };
 }
 
@@ -542,6 +586,9 @@ function describeJourney(alert, helper) {
         description: alert.description,
         status: alert.responders.find(r => r.phone === helper.phone).status,
         destination: alert.location,
+        caller: describeCaller(alert),
+        medical: describeMedical(alert),
+        canRing: !ALERT_TYPES[alert.type].isQuiet,
         locationNote: noteAge(alert.location),
         eta,
         distance,
@@ -571,6 +618,7 @@ function findPendingAlert(helper) {
 // Phone numbers are shared only between the sender and the people responding
 function describeAlert(alert, viewer) {
     const isSender = alert.senderPhone === viewer.phone;
+    const trip = GeoService.describeTrip(viewer.currentLocation, alert.location);
     const isResponder = alert.responders.some(r => r.phone === viewer.phone);
     return {
         alertId: alert.alertId,
@@ -582,6 +630,8 @@ function describeAlert(alert, viewer) {
         ...((isSender || isResponder) && { senderPhone: alert.senderPhone }),
         location: alert.location,
         locationNote: noteAge(alert.location),
+        distance: trip.distance,
+        eta: trip.eta.formatted,
         description: alert.description,
         createdAt: alert.createdAt,
         responderCount: alert.responders.length,
@@ -671,10 +721,11 @@ app.post('/api/users/register', (req, res) => {
     const { phone } = req.session;
     const { dateOfBirth, homeAddress, bloodType } = req.body || {};
     const name = cleanText(req.body?.name, 100);
-    const birthDate = new Date(typeof dateOfBirth === 'string' ? dateOfBirth : NaN);
+    const birthDate = dateOfBirth ? new Date(typeof dateOfBirth === 'string' ? dateOfBirth : NaN) : null;
 
-    if (!name || isNaN(birthDate)) {
-        return res.status(400).json({ success: false, error: 'Name and date of birth are required' });
+    if (!name) return res.status(400).json({ success: false, error: 'Your name is required' });
+    if (birthDate && !(birthDate < new Date())) { // also when it is no date at all
+        return res.status(400).json({ success: false, error: 'This date of birth is not valid' });
     }
     if (inMemoryUsers.has(phone)) {
         return res.status(409).json({ success: false, error: 'This phone already has an account' });
@@ -813,6 +864,7 @@ io.on('connection', (socket) => {
             user.currentLocation = { ...location, timestamp: new Date() };
             user.lastActive = new Date();
             shareProgress(user);
+            followCaller(user);
             if (typeof ack === 'function') ack({ success: true, journey: findJourney(user) });
         } catch (error) {
             console.error('Update location error:', error);
@@ -880,6 +932,7 @@ io.on('connection', (socket) => {
 
             // Store alert
             inMemoryAlerts.set(alertId, alert);
+            livePositions.set(alert, { ...location, at: alert.location.oldSince || Date.now() });
             console.log(`🚨 SOS Alert created: ${alertId}`);
 
             alertNearest(alert);
@@ -902,6 +955,47 @@ io.on('connection', (socket) => {
         } catch (error) {
             console.error('Send SOS error:', error);
             reply(ack, 'alert-error', { success: false, error: error.message });
+        }
+    });
+
+    // The caller tells more, such as the floor or what happened
+    socket.on('add-details', (data, ack) => {
+        try {
+            const alert = inMemoryAlerts.get(data?.alertId);
+            if (alert?.senderPhone !== socket.userPhone || alert.status !== 'active') {
+                reply(ack, 'alert-error', { success: false, error: 'This alert is no longer active' });
+                return;
+            }
+            alert.description = cleanText(data.description, 1000);
+            const { alertId, description } = alert;
+            notifyHelpers(alert, 'alert-details', { alertId, description });
+            alert.responders.filter(r => r.status === 'coming').forEach(({ phone }) => push.pushTo(inMemoryUsers.get(phone), {
+                title: `📝 More from ${alert.senderName}`, body: description || 'The details were removed.', alertId
+            }));
+            reply(ack, 'details-added', { success: true, alertId });
+        } catch (error) {
+            console.error('Add details error:', error);
+            reply(ack, 'alert-error', { success: false, error: error.message });
+        }
+    });
+
+    // A helper who is close cannot find the caller
+    socket.on('ring-caller', (data, ack) => {
+        try {
+            const alert = inMemoryAlerts.get(data?.alertId);
+            const helper = alert?.responders.find(r => r.phone === socket.userPhone);
+            if (!helper || alert.status !== 'active' || ALERT_TYPES[alert.type].isQuiet) {
+                reply(ack, 'response-error', { success: false, error: 'Their phone cannot ring for this alert' });
+                return;
+            }
+            const caller = inMemoryUsers.get(alert.senderPhone);
+            const message = `${helper.name} is looking for you`;
+            emitTo(alert.senderPhone, 'ring', { alertId: alert.alertId, message });
+            push.pushTo(caller, { title: `🔔 ${message}`, body: 'Call out or wave if you can.', alertId: alert.alertId });
+            reply(ack, 'caller-ringing', { success: true, isOpen: Boolean(caller?.isOnline) });
+        } catch (error) {
+            console.error('Ring error:', error);
+            reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
 

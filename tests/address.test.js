@@ -36,6 +36,7 @@ async function openForm(t, reply) {
     });
     await loginThroughUI(page, server, `+4477009${String(++counter).padStart(5, '0')}`);
     await page.locator('#screen-register.active').waitFor();
+    await page.click('#moreDetails summary');
     return page;
 }
 

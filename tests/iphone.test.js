@@ -219,8 +219,8 @@ test('you cannot respond to your own alert', async t => {
     await sendSOS(page);
     await go(page, 'live-alerts');
     await page.click('#liveAlertsList .stat-card');
-    await page.locator('#screen-incident-detail.active').waitFor();
-    assert.equal(await page.locator('#incidentResponseSection').isVisible(), false);
+    await page.locator('#screen-home.active #safeBtn').waitFor();
+    assert.equal(await page.locator('#incomingAlertModal.active').count(), 0);
     const result = await page.evaluate(() => request('respond-to-alert', { alertId: currentAlertId }));
     assert.equal(result.success, false);
 });
@@ -232,9 +232,10 @@ test('an alert that is over is not offered again, in Notifications or in its det
     await helper.click('#declineAlertBtn');
     await go(helper, 'notifications');
     await helper.click('#notificationsList .btn-primary');
-    await helper.locator('#screen-incident-detail.active', { hasText: 'Ann' }).waitFor();
+    await helper.locator('#incomingAlertModal.active', { hasText: 'Ann' }).waitFor();
+    assert.equal(await helper.evaluate(() => alarmTimer), null); // they opened it themselves: no siren
     await sender.click('#safeBtn');
-    await helper.locator('#screen-live-alerts.active').waitFor();
+    await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
     await go(helper, 'notifications');
     await helper.click('#notificationsList .btn-primary');
     await toast(helper, 'This alert is over');

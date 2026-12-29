@@ -210,8 +210,9 @@ test('Live Alerts lists an emergency and responding shows the real ETA', async (
     const helper = await login('Ken', { latitude: 32.105, longitude: 34.78 }); // ~2.8 km = 6 min
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Judy' }).click();
-    await helper.click('#incidentResponseButtons .btn-success');
-    await helper.locator('#myResponseETA', { hasText: 'ETA: 6 min' }).waitFor();
+    await helper.locator('#incomingAlertModal.active #alertETA', { hasText: '6 min' }).waitFor();
+    await helper.click('#acceptAlertBtn');
+    await helper.locator('#navETA', { hasText: '6 min' }).waitFor();
     await sender.locator('#respondersList', { hasText: 'Ken' }).waitFor();
 });
 
@@ -233,8 +234,8 @@ test('responding to an alert that was already cancelled is refused', async () =>
     await sender.click('#cancelAlertBtn');
     await toast(sender, 'Alert cancelled');
     await toast(helper, 'This alert is over');
-    await helper.locator('#screen-live-alerts.active').waitFor();
-    await helper.evaluate(() => respondToAlert(currentIncidentId)); // tapped just before the news arrived
+    await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
+    await helper.evaluate(() => respondToAlert(incomingAlertData.alertId)); // tapped just before the news arrived
     await toast(helper, 'no longer active');
     assert.equal(await helper.locator('#navigationModal.active').count(), 0);
 });
@@ -247,14 +248,10 @@ test('a helper who has arrived is not shown as having declined', async () => {
     await helper.evaluate(() => navigateTo('live-alerts'));
     const card = helper.locator('#liveAlertsList .stat-card', { hasText: 'Olga' });
     await card.click();
-    await helper.click('#incidentDeclined .btn-secondary'); // changed their mind
-    await helper.click('#incidentResponseButtons .btn-success');
-    await helper.locator('#navigationModal.active').waitFor();
-    await helper.click('#closeNavigationBtn');
-    await helper.click('#incidentMyResponse .btn-success');
+    await helper.click('#acceptAlertBtn'); // changed their mind
+    await helper.click('#markArrivedBtn');
     await toast(sender, 'Pete has arrived');
     await helper.evaluate(() => navigateTo('live-alerts'));
     await card.filter({ hasText: 'You have arrived' }).click();
-    await helper.locator('#incidentMyResponse', { hasText: 'You have arrived' }).waitFor();
-    assert.equal(await helper.locator('#incidentDeclined').isVisible(), false);
+    await helper.locator('#navigationModal.active #endAlertBtn').waitFor();
 });

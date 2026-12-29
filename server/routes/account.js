@@ -32,9 +32,10 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanTex
     });
 
     userRoutes.patch('/profile', (req, res) => {
-        const { name, email, bloodType, medicalNotes, emergencyContact } = req.body || {};
+        const { name, email, bloodType, medicalNotes, emergencyContact, shareMedical } = req.body || {};
         if (name !== undefined && !cleanText(name, 100)) return refuse(res, 400, 'Your name cannot be empty');
 
+        if (shareMedical !== undefined) req.user.shareMedical = shareMedical === true;
         if (name !== undefined) req.user.name = cleanText(name, 100);
         if (email !== undefined) req.user.email = cleanText(email, 200);
         if (bloodType !== undefined) req.user.bloodType = cleanText(bloodType, 3);
@@ -51,9 +52,11 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanTex
     // How far helpers are, but not who they are: users do not know each other
     userRoutes.get('/nearby', (req, res) => {
         const helpers = findNearby(req.user)
-            .map(user => GeoService.describeTrip(user.currentLocation, req.user.currentLocation).km)
-            .sort((a, b) => a - b)
-            .map(km => ({ distance: km.toFixed(1) }));
+            .map(user => ({
+                km: GeoService.describeTrip(user.currentLocation, req.user.currentLocation).km, isOnline: Boolean(user.isOnline)
+            }))
+            .sort((a, b) => a.km - b.km)
+            .map(({ km, isOnline }) => ({ distance: km.toFixed(1), isOnline }));
         res.json({ success: true, count: helpers.length, helpers });
     });
 
