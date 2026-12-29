@@ -49,9 +49,11 @@ async function login(name, geolocation) {
 async function sendSOS(page, description = '') {
     await page.click('#sosBtn', { force: true });
     await page.click('.alert-type-btn[data-type=medical]');
-    await page.fill('#alertDescription', description);
     await page.click('#sendAlertConfirm');
     await page.locator('#activeAlertSection').waitFor();
+    if (!description) return;
+    await page.fill('#alertDescription', description);
+    await page.click('#sendDetailsBtn');
 }
 
 const alertsSeenBy = async page =>
@@ -193,7 +195,7 @@ test('names and descriptions cannot run code in other browsers', async () => {
     await helper.evaluate(() => closeModal('navigationModal'));
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Eve' }).click();
-    await helper.locator('#incidentRespondersList', { hasText: 'Trudy' }).waitFor();
+    await helper.locator('#navigationModal.active', { hasText: 'Eve' }).waitFor();
     await helper.evaluate(() => navigateTo('notifications'));
     await helper.waitForTimeout(300);
     for (const page of [sender, helper]) assert.equal(await page.evaluate(() => window.pwned), undefined);
@@ -241,6 +243,7 @@ test('a new user can verify their phone and create an account', async () => {
     await page.locator('#screen-register.active').waitFor();
     assert.equal(await page.inputValue('#regPhone'), phone);
     await page.fill('#regName', 'Newcomer');
+    await page.click('#moreDetails summary');
     await page.fill('#regDOB', '1990-01-01');
     await page.fill('#regPostcode', '12345');
     await page.fill('#regStreet', 'Herzl 1');

@@ -18,6 +18,7 @@ const EVENTS = {
     sent: (e, name) => `${name} sent the SOS. ${e.count} alerted`,
     widened: e => `Nobody was coming: ${e.count} more alerted further away`,
     coming: e => `${e.name} is coming`,
+    located: (e, name) => `The position of ${name} was corrected`,
     withdrew: e => `${e.name} can no longer come`,
     arrived: e => `${e.name} has arrived`,
     asked: (e, name) => `${name} was asked whether they still need help`,
@@ -341,7 +342,8 @@ function drawDetails() {
         make('div', '', `${describeType(alert)}, ${describeAge(alert.secondsAgo, detailsAt)}`),
         makeCall(alert.senderPhone, `📞 Call ${alert.senderPhone}`, 'call'),
         make('p', '', alert.description || 'No description'),
-        make('div', '', alert.location.address), map
+        make('div', '', alert.location.address),
+        ...(alert.location.isOld ? [make('p', 'old-position', '⚠️ This position is older and may be wrong. Call to check.')] : []), map
     );
     drawActions(alert);
     $('history').replaceChildren(

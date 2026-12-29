@@ -228,3 +228,15 @@ async function subscribeToPush() {
     if (!result.success) throw new Error(result.error);
     return true;
 }
+
+// Someone who came to help cannot find us
+function ringPhone() {
+    if (alarmTimer || isTestingSiren) return;
+    isTestingSiren = true;
+    playSiren().catch(error => console.error('Ringing is blocked:', error));
+    if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
+    setTimeout(() => {
+        isTestingSiren = false;
+        if (!alarmTimer) silenceSiren();
+    }, 8000);
+}

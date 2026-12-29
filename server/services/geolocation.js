@@ -30,7 +30,7 @@ class GeoService {
         
         return {
             minutes: Math.max(1, minutes),
-            formatted: this.formatDuration(minutes)
+            formatted: this.formatDuration(Math.max(1, minutes))
         };
     }
 

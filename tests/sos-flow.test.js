@@ -103,23 +103,25 @@ test('an SOS works when GPS only becomes available after connecting', async () =
 test('an SOS without any location says it was not sent', async () => {
     const sender = await login('NoGps', null);
     await tapSend(sender);
-    await toast(sender, 'SOS NOT sent');
+    await sender.locator('#pendingSOS', { hasText: 'NOT SENT YET' }).waitFor();
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
 });
 
 test('an SOS the server rejects says it was not sent', async () => {
     const sender = await login('Ghost');
-    await sender.evaluate(() => { currentLocation = { lat: 999, lng: 0 }; }); // not a place
+    await sender.evaluate(() => { // GPS gives something that is not a place
+        navigator.geolocation.getCurrentPosition = found => found({ coords: { latitude: 999, longitude: 0 } });
+    });
     await tapSend(sender);
-    await toast(sender, 'SOS NOT sent');
+    await sender.locator('#pendingSOS', { hasText: 'Your location is not valid' }).waitFor();
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
 });
 
 test('an SOS sent while disconnected does not claim success', async () => {
     const sender = await login('Offline');
-    await sender.evaluate(() => { socket.disconnect(); });
+    await sender.evaluate(() => { socket.disconnect(); socket.connect = () => socket; });
     await tapSend(sender);
-    await sender.locator('#toast', { hasText: 'No confirmation' }).waitFor({ timeout: 12000 });
+    await sender.locator('#pendingSOS', { hasText: 'NOT SENT YET' }).waitFor();
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
     assert.equal(await activeAlertOf(sender), null);
 });
@@ -208,8 +210,9 @@ test('Live Alerts lists an emergency and responding shows the real ETA', async (
     const helper = await login('Ken', { latitude: 32.105, longitude: 34.78 }); // ~2.8 km = 6 min
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Judy' }).click();
-    await helper.click('#incidentResponseButtons .btn-success');
-    await helper.locator('#myResponseETA', { hasText: 'ETA: 6 min' }).waitFor();
+    await helper.locator('#incomingAlertModal.active #alertETA', { hasText: '6 min' }).waitFor();
+    await helper.click('#acceptAlertBtn');
+    await helper.locator('#navETA', { hasText: '6 min' }).waitFor();
     await sender.locator('#respondersList', { hasText: 'Ken' }).waitFor();
 });
 
@@ -231,8 +234,8 @@ test('responding to an alert that was already cancelled is refused', async () =>
     await sender.click('#cancelAlertBtn');
     await toast(sender, 'Alert cancelled');
     await toast(helper, 'This alert is over');
-    await helper.locator('#screen-live-alerts.active').waitFor();
-    await helper.evaluate(() => respondToAlert(currentIncidentId)); // tapped just before the news arrived
+    await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
+    await helper.evaluate(() => respondToAlert(incomingAlertData.alertId)); // tapped just before the news arrived
     await toast(helper, 'no longer active');
     assert.equal(await helper.locator('#navigationModal.active').count(), 0);
 });
@@ -245,14 +248,10 @@ test('a helper who has arrived is not shown as having declined', async () => {
     await helper.evaluate(() => navigateTo('live-alerts'));
     const card = helper.locator('#liveAlertsList .stat-card', { hasText: 'Olga' });
     await card.click();
-    await helper.click('#incidentDeclined .btn-secondary'); // changed their mind
-    await helper.click('#incidentResponseButtons .btn-success');
-    await helper.locator('#navigationModal.active').waitFor();
-    await helper.click('#closeNavigationBtn');
-    await helper.click('#incidentMyResponse .btn-success');
+    await helper.click('#acceptAlertBtn'); // changed their mind
+    await helper.click('#markArrivedBtn');
     await toast(sender, 'Pete has arrived');
     await helper.evaluate(() => navigateTo('live-alerts'));
     await card.filter({ hasText: 'You have arrived' }).click();
-    await helper.locator('#incidentMyResponse', { hasText: 'You have arrived' }).waitFor();
-    assert.equal(await helper.locator('#incidentDeclined').isVisible(), false);
+    await helper.locator('#navigationModal.active #endAlertBtn').waitFor();
 });

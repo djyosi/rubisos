@@ -41,6 +41,7 @@ async function start(t, senderName, helperName, km) {
     await sender.click('.alert-type-btn[data-type=medical]');
     await sender.click('#sendAlertConfirm');
     await helper.click('#acceptAlertBtn');
+    await helper.locator('#navigationModal.active').waitFor(); // the sender can know before the helper does
     const entry = sender.locator('#respondersList .responder-item', { hasText: helperName });
     await entry.waitFor();
     return { sender, helper, entry };
@@ -127,4 +128,9 @@ test('the position is refreshed when the app is reopened', async t => {
         show(false);
     });
     await page.waitForFunction(lat => Math.abs(currentLocation.lat - lat) < 0.0001, kmNorth(1).latitude);
+});
+
+test('an ETA is never 0 minutes', async t => {
+    const { helper } = await start(t, 'Pam', 'Quin', 0.1);
+    assert.equal(await helper.textContent('#navETA'), '1 min');
 });

@@ -219,6 +219,7 @@ async function registerAnswering(t, answer) {
     }, { answer, keys: KEYS });
     await loginThroughUI(page, server, phone);
     await page.locator('#screen-register.active').waitFor();
+    await page.click('#moreDetails summary');
     for (const [id, value] of Object.entries({
         regName: 'New User', regDOB: '1990-01-01', regPostcode: 'N1 1AA', regStreet: '1 High St', regCity: 'London', regCountry: 'United Kingdom'
     })) await page.fill(`#${id}`, value);
@@ -328,10 +329,10 @@ test('a helper can withdraw from Live Alerts, and can change their mind again', 
     await helper.click('#closeNavigationBtn'); // closed the directions
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Wes' }).click();
-    await helper.click('#incidentWithdrawBtn');
+    await helper.click('#withdrawBtn');
     await sender.locator('#toast', { hasText: 'Xena can no longer come. 1 helper is still coming.' }).waitFor();
-    await helper.click('#incidentDeclined .btn-secondary');
-    await helper.click('#incidentResponseButtons .btn-success');
+    await helper.locator('#liveAlertsList .stat-card', { hasText: 'Wes' }).filter({ hasText: 'You declined' }).click();
+    await helper.click('#acceptAlertBtn');
     await sender.locator('#respondersList', { hasText: 'Xena' }).waitFor();
 });
 
@@ -348,6 +349,6 @@ test('withdrawing by mistake is caught, and is not possible after arriving', asy
     assert.equal(result.success, false);
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Zed' }).click();
-    await helper.locator('#incidentMyResponse').waitFor();
-    assert.equal(await helper.locator('#incidentWithdrawBtn').isVisible(), false);
+    await helper.locator('#navigationModal.active').waitFor();
+    assert.equal(await helper.locator('#withdrawBtn').isVisible(), false);
 });

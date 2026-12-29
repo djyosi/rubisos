@@ -67,27 +67,35 @@ test('the helper sees the details the sender typed, as plain text', async t => {
     const [sender, helper] = await Promise.all([login(t, 'Cat'), login(t, 'Dov')]);
     await sender.click('#sosBtn', { force: true });
     await sender.locator('.alert-type-btn', { hasText: 'Other' }).click();
-    await sender.fill('#alertDescription', 'Stuck in the lift <b>floor 3</b>');
     await sender.click('#sendAlertConfirm');
+    await helper.locator('#incomingAlertModal.active').waitFor();
+    assert.equal(await helper.locator('#alertDetails').isVisible(), false);
+    await sender.fill('#alertDescription', 'Stuck in the lift <b>floor 3</b>');
+    await sender.click('#sendDetailsBtn');
     await helper.locator('#incomingAlertModal.active #alertDetails', { hasText: 'Stuck in the lift <b>floor 3</b>' }).waitFor();
     await sender.click('#cancelAlertBtn');
     await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
     await sender.locator('#activeAlertSection').waitFor({ state: 'hidden' }); // the page moves when it goes
 
     await sender.click('#sosBtn', { force: true }); // the next alert starts empty
-    assert.equal(await sender.inputValue('#alertDescription'), '');
-    assert.equal(await sender.locator('.alert-type-btn.selected').count(), 0);
     await sender.locator('.alert-type-btn', { hasText: 'Fire' }).click();
     await sender.click('#sendAlertConfirm');
+    await sender.locator('#activeAlertSection').waitFor();
+    assert.equal(await sender.inputValue('#alertDescription'), '');
     await helper.locator('#incomingAlertModal.active').waitFor();
     assert.equal(await helper.locator('#alertDetails').isVisible(), false);
 });
 
-test('SEND is visible without scrolling on a small phone', async t => {
+test('sending now and calling it off are visible without scrolling on a small phone', async t => {
     const page = await login(t, 'Eve');
     await page.click('#sosBtn', { force: true });
-    const box = await page.locator('#sendAlertConfirm').boundingBox();
-    assert.ok(box.y + box.height <= 667, JSON.stringify(box));
+    await page.locator('.alert-type-btn').last().click({ trial: true });
+    await page.locator('.alert-type-btn').first().click();
+    for (const id of ['#sendAlertConfirm', '#pendingCancel']) {
+        const box = await page.locator(id).boundingBox();
+        assert.ok(box.y + box.height <= 667, JSON.stringify(box));
+    }
+    await page.click('#pendingCancel');
 });
 
 test('nothing looks chosen until a type is tapped', async t => {

@@ -74,7 +74,7 @@ function createCenter({
         type: alert.type,
         situation: describeSituation(alert),
         senderName: alert.senderName,
-        location: { lat: alert.location.lat, lng: alert.location.lng, address: alert.location.address },
+        location: { lat: alert.location.lat, lng: alert.location.lng, address: alert.location.address, isOld: Boolean(alert.location.oldSince) },
         responderCount: alert.responders.length,
         handler: describeHandler(alert),
         secondsAgo: secondsSince(alert.createdAt)

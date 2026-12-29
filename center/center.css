@@ -95,3 +95,5 @@ th, td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); }
     #map { flex: none; height: 50vh; }
     #details { order: -1; }
 }
+
+.old-position { color: #ffcc00; font-weight: 600; }
