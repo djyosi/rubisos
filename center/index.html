@@ -34,10 +34,11 @@
             <h1>🆘 Emergency Center</h1>
             <span id="counts"></span>
             <button id="sound" hidden>🔇 Sound is off. Click to turn it on</button>
+            <button id="showStatistics">Statistics</button>
             <button id="showLog">Who looked</button>
             <button id="logout">Log out</button>
         </header>
-        <main>
+        <main id="live">
             <section id="lists">
                 <h2>Active alerts</h2>
                 <div id="alerts"></div>
@@ -45,8 +46,64 @@
                 <div id="recent"></div>
             </section>
             <div id="map"></div>
-            <section id="details" hidden></section>
+            <section id="details" hidden>
+                <div id="summary"></div>
+                <div id="actions" hidden>
+                    <div id="activeActions">
+                        <p id="handler"></p>
+                        <button id="handle" type="button"></button>
+                        <form id="askForm">
+                            <label for="radius">Alert more helpers</label>
+                            <div class="row">
+                                <select id="radius">
+                                    <option value="3">Within 3 km</option>
+                                    <option value="10">Within 10 km</option>
+                                    <option value="25">Within 25 km</option>
+                                </select>
+                                <button>Alert them</button>
+                            </div>
+                        </form>
+                    </div>
+                    <form id="noteForm">
+                        <label for="note">Note, only for the center</label>
+                        <textarea id="note" rows="2" maxlength="1000" placeholder="Ambulance called"></textarea>
+                        <button>Save note</button>
+                    </form>
+                    <details id="ending">
+                        <summary>End this alert…</summary>
+                        <form id="endForm">
+                            <label for="why">Reason</label>
+                            <select id="why" required>
+                                <option value="">Choose…</option>
+                                <option value="safe">The caller is safe</option>
+                                <option value="emergency-services">The emergency services are there</option>
+                                <option value="false-alarm">It was a false alarm</option>
+                                <option value="other">Another reason</option>
+                            </select>
+                            <label for="endText">Explanation, only for the center</label>
+                            <input id="endText" maxlength="1000">
+                            <p class="muted">Helpers are told to turn back. The caller is told too, and can reopen the alert.</p>
+                            <button class="danger">End the alert</button>
+                        </form>
+                    </details>
+                    <p id="result" role="status"></p>
+                </div>
+                <div id="history"></div>
+            </section>
         </main>
+        <section id="statistics" hidden>
+            <div class="bar">
+                <h2>Statistics</h2>
+                <label for="days">Period</label>
+                <select id="days">
+                    <option value="7">Last 7 days</option>
+                    <option value="30" selected>Last 30 days</option>
+                    <option value="365">Last year</option>
+                </select>
+                <button id="closeStatistics">Back to the live screen</button>
+            </div>
+            <div id="numbers"></div>
+        </section>
     </div>
 
     <dialog id="log">
@@ -58,6 +115,7 @@
     <script src="/socket.io/socket.io.js"></script>
     <script src="/center/leaflet/leaflet.js"></script>
     <script src="/alert-types.js"></script>
+    <script src="/center/statistics.js"></script>
     <script src="/center/center.js"></script>
 </body>
 </html>
