@@ -208,6 +208,7 @@ function viewIncidentDetail(alertId) {
         <div class="stat-card">
             <h3 style="margin-bottom: 10px; color: #888; font-size: 14px;">NAVIGATION</h3>
             <p style="color: #ccc; margin-bottom: 15px;">${escapeHtml(alert.location?.address || 'Address not available')}</p>
+            ${alert.locationNote ? `<p style="color: #ffcc00; font-weight: 600; margin-bottom: 15px;">${escapeHtml(alert.locationNote)}</p>` : ''}
             
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
                 <a href="https://waze.com/ul?ll=${alert.location?.lat},${alert.location?.lng}&navigate=yes" 

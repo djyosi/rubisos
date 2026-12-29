@@ -127,7 +127,76 @@ const ANSWER_WITHIN_MS = (Number(process.env.ANSWER_WITHIN_SECONDS) || 5 * 60) *
 // The text of a push message to helpers
 function describeNeed(alert, distance) {
     const { label, warning } = ALERT_TYPES[alert.type];
-    return [`${alert.senderName} needs help: ${label}.`, warning, distance, alert.streetAddress].filter(Boolean).join(' ');
+    return [`${alert.senderName} needs help: ${label}.`, warning, distance, alert.streetAddress, noteAge(alert.location)]
+        .filter(Boolean).join(' ');
+}
+
+// An SOS never waits long for GPS, so it can go out with an older position until the right one is found
+const OLD_POSITION_SECONDS = 30;
+const MOVED_KM = 0.05; // less than this is no news for helpers
+
+function createLocation({ lat, lng }, ageSeconds = 0) {
+    return {
+        lat,
+        lng,
+        address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        ...(ageSeconds > OLD_POSITION_SECONDS && { oldSince: Date.now() - ageSeconds * 1000 })
+    };
+}
+
+// The warning about an older position, or '' when it is right
+function noteAge({ oldSince }) {
+    if (!oldSince) return '';
+    const minutes = Math.max(1, Math.round((Date.now() - oldSince) / 60000));
+    const age = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+    return `⚠️ This position is from ${age} ago and may be wrong.`;
+}
+
+// The street address follows once it is found: an SOS never waits for it
+function lookUpAddress(alert) {
+    const { location } = alert;
+    findAddress(location).then(found => {
+        if (!found || alert.location !== location) return; // corrected in the meantime
+        location.address = found;
+        alert.streetAddress = found;
+        notifyHelpers(alert, 'alert-address', { alertId: alert.alertId, address: found });
+        if (!needsHelpers(alert)) return;
+        new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
+            title: '🆘 SOS alert', body: describeNeed(alert), alertId: alert.alertId
+        }));
+    });
+}
+
+// Alerts those close by, or everyone in the wider area when there is nobody to wait for
+function alertNearest(alert) {
+    alertHelpers(alert, alert.radiusKm || NEAR_KM);
+    if (alert.recipients.length === 0) alertHelpers(alert, WIDE_KM);
+    else scheduleWidening(alert);
+}
+
+// The right position of an alert that went out with an older one
+function correctLocation(alert, position) {
+    const { km } = GeoService.describeTrip(position, alert.location);
+    alert.location = createLocation(position);
+    alert.streetAddress = null;
+    record(alert, 'located');
+
+    const message = `${alert.senderName} is somewhere else than we told you. Open the directions again.`;
+    alert.responders.forEach(responder => {
+        const helper = inMemoryUsers.get(responder.phone);
+        if (!helper) return;
+        const trip = GeoService.describeTrip(helper.currentLocation, alert.location);
+        Object.assign(responder, { distance: trip.km, eta: trip.eta.minutes });
+        const hasMoved = km > MOVED_KM;
+        emitTo(responder.phone, 'journey-moved', { journey: describeJourney(alert, helper), message: hasMoved ? message : '' });
+        if (hasMoved) push.pushTo(helper, { title: '📍 New position', body: message, alertId: alert.alertId });
+    });
+    findUndecided(alert).forEach(phone => {
+        const helper = inMemoryUsers.get(phone);
+        if (helper) emitTo(phone, 'alert-moved', describeRequest(alert, helper));
+    });
+    if (needsHelpers(alert)) alertNearest(alert); // other people may be near the right place
+    lookUpAddress(alert);
 }
 
 // Keeps what happened to an alert and when, for the emergency center and for statistics
@@ -181,8 +250,8 @@ function widenAlert(alert) {
     const helpersNotified = alertHelpers(alert, WIDE_KM);
     record(alert, 'widened', { count: helpersNotified });
     console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
-    const sender = inMemoryUsers.get(alert.senderPhone);
-    if (sender?.socketId) io.to(sender.socketId).emit('alert-widened', { alertId: alert.alertId, helpersNotified });
+    emitTo(alert.senderPhone, 'alert-widened', { alertId: alert.alertId, helpersNotified });
+    updateSender(alert);
 }
 
 // Other people who are online within the distance alerts can reach
@@ -267,7 +336,10 @@ function describeOwnAlert(alert) {
         responders: alert.responders.map(describeResponder),
         question,
         endedBy: alert.endedBy || null,
-        canAskMore: !needsHelpers(alert)
+        canAskMore: !needsHelpers(alert),
+        helpersNotified: alert.recipients.length,
+        isWidened: alert.radiusKm === WIDE_KM,
+        hasOldLocation: Boolean(alert.location.oldSince)
     };
 }
 
@@ -449,6 +521,7 @@ function describeRequest(alert, helper) {
         senderName: alert.senderName,
         location: { lat: alert.location.lat, lng: alert.location.lng },
         address: alert.location.address,
+        locationNote: noteAge(alert.location),
         distance: trip.distance,
         eta: trip.eta.formatted,
         emergencyType: alert.type,
@@ -469,6 +542,7 @@ function describeJourney(alert, helper) {
         description: alert.description,
         status: alert.responders.find(r => r.phone === helper.phone).status,
         destination: alert.location,
+        locationNote: noteAge(alert.location),
         eta,
         distance,
         ...GeoService.getNavigationUrls(alert.location.lat, alert.location.lng, alert.location.address)
@@ -507,6 +581,7 @@ function describeAlert(alert, viewer) {
         senderName: alert.senderName,
         ...((isSender || isResponder) && { senderPhone: alert.senderPhone }),
         location: alert.location,
+        locationNote: noteAge(alert.location),
         description: alert.description,
         createdAt: alert.createdAt,
         responderCount: alert.responders.length,
@@ -764,22 +839,32 @@ io.on('connection', (socket) => {
                 return;
             }
 
+            // The app sends an SOS again when it got no answer: that is still the same one
+            const requestId = cleanText(data.requestId, 50);
+            const earlier = requestId && Array.from(inMemoryAlerts.values())
+                .find(a => a.senderPhone === sender.phone && a.requestId === requestId);
+            if (earlier) {
+                reply(ack, 'alert-sent', {
+                    success: true,
+                    alertId: earlier.alertId,
+                    helpersNotified: earlier.recipients.length,
+                    isActive: earlier.status === 'active',
+                    alert: describeOwnAlert(earlier)
+                });
+                return;
+            }
+
             const type = Object.hasOwn(ALERT_TYPES, data.type) ? data.type : 'other';
-            // The street address follows once it is found: an SOS never waits for it
-            const address = `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`;
             const alertId = crypto.randomUUID();
             const alert = {
                 alertId,
+                requestId,
                 type,
                 priority: type === 'medical' ? 'critical' : 'high',
                 senderId: sender.id,
                 senderName: sender.name,
                 senderPhone: sender.phone,
-                location: {
-                    lat: location.lat,
-                    lng: location.lng,
-                    address
-                },
+                location: createLocation(location, Number(data.locationAge) || 0),
                 description: cleanText(data.description, 1000),
                 createdAt: new Date(),
                 expiresAt: new Date(Date.now() + CHECK_AFTER_MS), // when to ask whether help is still needed
@@ -797,12 +882,7 @@ io.on('connection', (socket) => {
             inMemoryAlerts.set(alertId, alert);
             console.log(`🚨 SOS Alert created: ${alertId}`);
 
-            alertHelpers(alert, NEAR_KM);
-            if (alert.recipients.length === 0) {
-                alertHelpers(alert, WIDE_KM); // nobody close by, so there is nobody to wait for
-            } else {
-                scheduleWidening(alert);
-            }
+            alertNearest(alert);
             scheduleCheck(alert);
             const notifiedCount = alert.recipients.length;
             record(alert, 'sent', { count: notifiedCount });
@@ -814,21 +894,35 @@ io.on('connection', (socket) => {
                 success: true,
                 alertId,
                 helpersNotified: notifiedCount,
-                onlineNotified: notifiedCount
+                onlineNotified: notifiedCount,
+                isActive: true,
+                alert: describeOwnAlert(alert)
             });
-
-            findAddress(location).then(found => {
-                if (!found) return;
-                alert.location.address = found;
-                alert.streetAddress = found;
-                notifyHelpers(alert, 'alert-address', { alertId, address: found });
-                if (!needsHelpers(alert)) return;
-                new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
-                    title: '🆘 SOS alert', body: describeNeed(alert), alertId
-                }));
-            });
+            lookUpAddress(alert);
         } catch (error) {
             console.error('Send SOS error:', error);
+            reply(ack, 'alert-error', { success: false, error: error.message });
+        }
+    });
+
+    // The caller's phone has found its position after the SOS went out with an older one
+    socket.on('correct-location', (data, ack) => {
+        try {
+            const alert = inMemoryAlerts.get(data?.alertId);
+            const location = cleanLocation(data?.location);
+            const isOwn = alert?.senderPhone === socket.userPhone && alert.status === 'active';
+            if (!isOwn || !location) {
+                reply(ack, 'alert-error', { success: false, error: 'This position cannot be corrected' });
+                return;
+            }
+            if (alert.location.oldSince) {
+                correctLocation(alert, location);
+                updateSender(alert);
+                console.log(`📍 The position of alert ${alert.alertId} was corrected`);
+            }
+            reply(ack, 'location-corrected', { success: true, alertId: alert.alertId });
+        } catch (error) {
+            console.error('Correct location error:', error);
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });

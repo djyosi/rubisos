@@ -103,23 +103,25 @@ test('an SOS works when GPS only becomes available after connecting', async () =
 test('an SOS without any location says it was not sent', async () => {
     const sender = await login('NoGps', null);
     await tapSend(sender);
-    await toast(sender, 'SOS NOT sent');
+    await sender.locator('#pendingSOS', { hasText: 'NOT SENT YET' }).waitFor();
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
 });
 
 test('an SOS the server rejects says it was not sent', async () => {
     const sender = await login('Ghost');
-    await sender.evaluate(() => { currentLocation = { lat: 999, lng: 0 }; }); // not a place
+    await sender.evaluate(() => { // GPS gives something that is not a place
+        navigator.geolocation.getCurrentPosition = found => found({ coords: { latitude: 999, longitude: 0 } });
+    });
     await tapSend(sender);
-    await toast(sender, 'SOS NOT sent');
+    await sender.locator('#pendingSOS', { hasText: 'Your location is not valid' }).waitFor();
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
 });
 
 test('an SOS sent while disconnected does not claim success', async () => {
     const sender = await login('Offline');
-    await sender.evaluate(() => { socket.disconnect(); });
+    await sender.evaluate(() => { socket.disconnect(); socket.connect = () => socket; });
     await tapSend(sender);
-    await sender.locator('#toast', { hasText: 'No confirmation' }).waitFor({ timeout: 12000 });
+    await sender.locator('#pendingSOS', { hasText: 'NOT SENT YET' }).waitFor();
     assert.equal(await sender.locator('#activeAlertSection').isVisible(), false);
     assert.equal(await activeAlertOf(sender), null);
 });

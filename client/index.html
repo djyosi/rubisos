@@ -80,6 +80,8 @@
         /* The caller's own alert comes first, and a second SOS cannot be sent by mistake */
         #screen-home.has-alert .sos-container,
         #screen-home.has-alert #homeTestSirenBtn { display: none; }
+        .call-btn { display: block; background: #c81e1e; color: #fff; text-align: center; text-decoration: none; }
+        .danger-box { margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600; }
         #respondersList:empty::before { content: '⏳ Waiting for someone to answer...'; color: #888; }
         .form-group input:focus,
         .form-group select:focus {
@@ -742,13 +744,23 @@
             <div id="toldList"></div>
             <button class="btn btn-secondary" id="toldCloseBtn" style="margin-top: 10px;">Close</button>
         </div>
+        <!-- An SOS that has not reached the server yet -->
+        <div id="pendingSOS" role="alert" style="display: none; margin-bottom: 20px;">
+            <h2 id="pendingTitle" style="margin-bottom: 10px;"></h2>
+            <p id="pendingProblem" class="danger-box"></p>
+            <a id="pendingCall" class="btn call-btn"></a>
+            <button class="btn btn-primary" id="pendingSend">🆘 Yes, send it now</button>
+            <button class="btn btn-secondary" id="pendingCancel">I don't need help anymore</button>
+        </div>
         <div id="activeAlertSection" style="display: none; margin-bottom: 20px;">
             <h3 style="margin-bottom: 10px;">Your Active Alert</h3>
             <p id="alertQuestion" style="display: none; margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
-            <div class="responders-list" id="respondersList">
+            <p id="aloneWarning" class="danger-box" role="alert" style="display: none;"></p>
+            <a id="callEmergency" class="btn call-btn"></a>
+            <div class="responders-list" id="respondersList" style="margin: 0 0 10px;">
                 <!-- Responders will be added here -->
             </div>
-            <button class="btn btn-success" id="safeBtn" style="margin-top: 10px;">✅ I'm Safe Now</button>
+            <button class="btn btn-success" id="safeBtn">✅ I'm Safe Now</button>
             <button class="btn btn-secondary" id="moreHelpBtn" style="display: none; color: #ff4444;"></button>
             <button class="btn btn-secondary" id="cancelAlertBtn">False Alarm</button>
         </div>
@@ -1106,6 +1118,7 @@
                     <span class="detail-label">Location:</span>
                     <span class="detail-value" id="alertLocation" style="text-align: right; padding-left: 12px;">--</span>
                 </div>
+                <p id="alertLocationNote" style="display: none; margin-top: 10px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
             </div>
 
             <a class="btn btn-secondary" id="alertMapLink" target="_blank" rel="noopener"
@@ -1133,6 +1146,7 @@
             </p>
 
             <p style="text-align: center; margin-bottom: 20px;" id="navAddress"></p>
+            <p id="navLocationNote" style="display: none; margin-bottom: 20px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
             <p style="text-align: center; margin-bottom: 20px; overflow-wrap: anywhere;" id="navDetails"></p>
             <a class="btn btn-secondary" id="navCallLink" style="display: block; text-align: center; text-decoration: none;"></a>
 
@@ -1166,6 +1180,7 @@
         let socket = null;
         let currentUser = null;
         let currentLocation = null;
+        let locatedAt = 0; // when currentLocation was found
         let selectedAlertType = null;
         let currentAlertId = null;
         let alertQuestion = null; // What our own alert asks us: 'arrived', 'still', 'ended' or null
@@ -1191,21 +1206,29 @@
             
             if (savedUser && authToken) {
                 currentUser = JSON.parse(savedUser);
+                const unsent = JSON.parse(localStorage.getItem(PENDING_SOS) || 'null');
                 openHome();
+                if (unsent) {
+                    setPendingSOS(unsent);
+                    trySOS();
+                }
             } else {
                 // Clear any stale data
                 localStorage.removeItem('rubisos_user');
                 localStorage.removeItem('rubisos_token');
                 showScreen('screen-login');
                 resumeLogin();
-                if (sessionStorage.getItem('rubisos_expired')) {
-                    sessionStorage.removeItem('rubisos_expired');
+                const expired = sessionStorage.getItem('rubisos_expired');
+                sessionStorage.removeItem('rubisos_expired');
+                if (expired === 'sos') {
+                    showToast('Your SOS was NOT sent, because your login has ended. Call emergency services.', 'error', 60000);
+                } else if (expired) {
                     showToast('Your session has ended. Please log in again.', 'error', 6000);
                 }
             }
 
             setupEventListeners();
-            getCurrentLocation();
+            getCurrentLocation(!currentUser || Boolean(pendingSOS)); // its message must not hide a more important one
         }
 
         function setupEventListeners() {
@@ -1227,6 +1250,7 @@
             // SOS button
             document.getElementById('sosBtn').addEventListener('click', () => {
                 showScreen('screen-send-alert');
+                getCurrentLocation(true); // so that it is known by the time they send
             });
 
             // Alert type selection
@@ -1246,6 +1270,7 @@
                     document.querySelectorAll('.alert-type-btn').forEach(b => b.classList.remove('selected'));
                     btn.classList.add('selected');
                     selectedAlertType = btn.dataset.type;
+                    getCurrentLocation(true);
                 });
             });
 
@@ -1258,6 +1283,17 @@
                 if (incomingAlertData) saveResponse(incomingAlertData.alertId, 'decline');
                 closeModal('incomingAlertModal');
             });
+
+            // An SOS that is not sent yet
+            document.getElementById('pendingCancel').addEventListener('click', () => {
+                setPendingSOS(null);
+                showToast('Your SOS was called off', 'success');
+            });
+            document.getElementById('pendingSend').addEventListener('click', () => {
+                setPendingSOS({ ...pendingSOS, lastTriedAt: Date.now() });
+                trySOS();
+            });
+            window.addEventListener('online', trySOS);
 
             // Cancel alert
             document.getElementById('cancelAlertBtn').addEventListener('click', () => finishAlert('false-alarm', 'Alert cancelled'));
@@ -1320,6 +1356,7 @@
                         receiveAlert(data.pendingAlert);
                     }
                     checkVersion(data.version);
+                    trySOS();
                 }
             });
 
@@ -1335,6 +1372,25 @@
                     closeModal('incomingAlertModal');
                     showToast(message, 'success', 6000);
                 }
+            });
+
+            // The person who needs help is not where we thought
+            socket.on('alert-moved', (data) => {
+                const listed = activeLiveAlerts.find(a => a.alertId === data.alertId);
+                if (listed) {
+                    Object.assign(listed, { location: { ...data.location, address: data.address }, locationNote: '' });
+                    renderLiveAlerts();
+                }
+                if (incomingAlertData?.alertId !== data.alertId) return;
+                incomingAlertData = data;
+                if (document.getElementById('incomingAlertModal').classList.contains('active')) showIncomingAlert(data);
+            });
+            socket.on('journey-moved', ({ journey, message }) => {
+                setJourney(journey);
+                if (!message) return;
+                showToast(message, 'error', 10000);
+                addNotification({ type: 'response', title: '📍 New Position', message, timestamp: new Date() });
+                updateBadge('notificationBadge');
             });
 
             // Something changed about our own alert
@@ -1403,6 +1459,7 @@
                 if (alertId === currentAlertId) {
                     const items = [...document.getElementById('respondersList').children];
                     items.find(item => item.dataset.phone === responderPhone)?.remove();
+                    showAloneWarning();
                 }
                 showToast(message, 'error', 10000);
                 addNotification({ type: 'response', title: '⚠️ Helper Can No Longer Come', message, timestamp: new Date() });
@@ -1486,7 +1543,7 @@
             if (!newVersionIsOut || document.hidden || !socket?.connected || Date.now() - lastUsedAt > 60000) return;
             const isActive = id => document.getElementById(id).classList.contains('active');
             const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
-            if (isTyping || ['incomingAlertModal', 'screen-send-alert', 'screen-profile', 'screen-settings'].some(isActive)) return;
+            if (isTyping || pendingSOS || ['incomingAlertModal', 'screen-send-alert', 'screen-profile', 'screen-settings'].some(isActive)) return;
             if (isActive('navigationModal')) sessionStorage.setItem('rubisos_directions_open', '1');
             location.reload();
         }
@@ -1757,69 +1814,210 @@
                 return;
             }
 
-            const sendBtn = document.getElementById('sendAlertConfirm');
-            sendBtn.disabled = true; // a second tap must not send a second SOS
-            try {
-                await sendSOS();
-            } finally {
-                sendBtn.disabled = false;
-            }
-        }
-
-        async function sendSOS() {
-            showToast('Sending SOS...', '', 20000);
-
-            if (!currentLocation && !(await getCurrentLocation())) {
-                showSendFailure('SOS NOT sent: your location is unavailable.');
-                return;
-            }
-
-            // Registering first makes sure the server knows this connection
-            const registered = await registerWithServer();
-            if (registered && !registered.success) {
-                showSendFailure(`SOS NOT sent: ${registered.error}`);
-                return;
-            }
-
-            const result = registered && await request('send-sos', {
+            setPendingSOS({
+                requestId: newId(), // the same for every try, so that it never becomes two alerts
                 type: selectedAlertType,
-                location: currentLocation,
-                description: document.getElementById('alertDescription').value
+                description: document.getElementById('alertDescription').value,
+                lastTriedAt: Date.now()
             });
-
-            if (!result) {
-                showSendFailure('No confirmation from the server: your SOS may not have been sent.');
-                return;
-            }
-            if (!result.success) {
-                showSendFailure(`SOS NOT sent: ${result.error}`);
-                return;
-            }
-
-            showWhoKnows(null); // about an earlier alert
-            showActiveAlert({ alertId: result.alertId, responders: [] });
             // Start afresh next time
             selectedAlertType = null;
             document.querySelector('.alert-type-btn.selected')?.classList.remove('selected');
             document.getElementById('alertDescription').value = '';
+            showWhoKnows(null); // about an earlier alert
             showScreen('screen-home');
+            trySOS();
+        }
 
-            const count = result.helpersNotified;
-            if (count === 0) {
-                showToast('SOS sent, but no helpers are online nearby. Call emergency services.', 'error', 10000);
-            } else {
-                showToast(`SOS sent! ${count} helper${count === 1 ? '' : 's'} alerted`, 'success');
+        // ---- Sending an SOS, again and again until the server has it ----
+
+        const PENDING_SOS = 'rubisos_sos';
+        const RETRY_SOS_AFTER = 3000; // ms
+        const SLOW_AFTER = 3000; // ms until we say that it is not sent yet
+        const ASK_AGAIN_AFTER = 10 * 60 * 1000; // ms without a try: the emergency may be over
+        const LOCATION_WAIT = 5000; // ms an SOS waits for GPS, when an older position is known
+        const FRESH_FOR = 15000; // ms
+        let pendingSOS = null;
+        let isTryingSOS = false;
+        let sosTimer = null;
+        let failedTries = 0;
+
+        const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+
+        // 112 works in the UK, the EU and many other countries
+        function emergencyNumber(phone) {
+            if (phone?.startsWith('+44')) return '999';
+            return phone?.startsWith('+1') ? '911' : '112';
+        }
+
+        function setCallButtons() {
+            const number = emergencyNumber(currentUser?.phone);
+            ['callEmergency', 'pendingCall'].forEach(id => {
+                document.getElementById(id).href = `tel:${number}`;
+                document.getElementById(id).textContent = `📞 Call ${number}`;
+            });
+        }
+
+        // The SOS button is hidden while an alert is active or on its way
+        function updateHome() {
+            document.getElementById('screen-home').classList.toggle('has-alert', Boolean(currentAlertId || pendingSOS));
+        }
+
+        // Kept on the phone, because it may close the app before the SOS is sent. null: nothing to send.
+        function setPendingSOS(sos) {
+            clearTimeout(sosTimer);
+            pendingSOS = sos;
+            failedTries = 0;
+            if (sos) localStorage.setItem(PENDING_SOS, JSON.stringify(sos));
+            else localStorage.removeItem(PENDING_SOS);
+            document.getElementById('pendingSOS').style.display = sos ? 'block' : 'none';
+            if (sos) showPendingSOS('⏳ Sending your SOS...', '');
+            updateHome();
+        }
+
+        function showPendingSOS(title, problem, isQuestion = false) {
+            document.getElementById('pendingTitle').textContent = title;
+            document.getElementById('pendingProblem').textContent = problem;
+            document.getElementById('pendingProblem').style.display = problem ? 'block' : 'none';
+            document.getElementById('pendingSend').style.display = isQuestion ? 'block' : 'none';
+        }
+
+        const showNotSent = (problem) => showPendingSOS('🔴 YOUR SOS IS NOT SENT YET',
+            `${problem} We keep trying while rubiSOS is open. Don't wait: call ${emergencyNumber(currentUser?.phone)} now.`);
+
+        const isTooOld = (sos) => Date.now() - sos.lastTriedAt > ASK_AGAIN_AFTER;
+
+        async function trySOS() {
+            if (!pendingSOS || isTryingSOS) return;
+            clearTimeout(sosTimer);
+            const sos = pendingSOS;
+            if (isTooOld(sos)) {
+                const time = new Date(sos.lastTriedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                showPendingSOS('🔴 YOUR SOS WAS NEVER SENT', `It is from ${time}. Do you still need help?`, true);
+                return;
+            }
+
+            isTryingSOS = true;
+            sos.lastTriedAt = Date.now();
+            localStorage.setItem(PENDING_SOS, JSON.stringify(sos));
+            const slowTimer = setTimeout(() => {
+                if (pendingSOS === sos && failedTries === 0) showNotSent('This is taking longer than normal.');
+            }, SLOW_AFTER);
+            let problem = 'Something went wrong.';
+            try {
+                problem = await sendSOS(sos);
+            } catch (error) {
+                console.error('Could not send the SOS:', error);
+            }
+            clearTimeout(slowTimer);
+            isTryingSOS = false;
+
+            if (pendingSOS !== sos) {
+                trySOS(); // called off meanwhile, and perhaps another one was made
+            } else if (problem) {
+                failedTries += 1;
+                showNotSent(problem);
+                sosTimer = setTimeout(trySOS, RETRY_SOS_AFTER);
             }
         }
 
-        function showSendFailure(reason) {
-            showToast(`${reason} Call emergency services.`, 'error', 10000);
+        // One try. Resolves with what went wrong, or null when the server has the SOS.
+        async function sendSOS(sos) {
+            if (!navigator.onLine) return 'There is no internet connection.';
+            if (!socket.connected) {
+                if (!socket.active) socket.connect();
+                return 'There is no connection to rubiSOS.';
+            }
+
+            await findFreshLocation();
+            if (!currentLocation) {
+                return isLocationBlocked
+                    ? "We don't know where you are. Turn on location for rubiSOS in your phone's settings."
+                    : "We don't know where you are. Turn on location, or go near a window.";
+            }
+
+            // Registering first makes sure the server knows this connection
+            const registered = await registerWithServer();
+            // The phone may have slept meanwhile, or the caller may have called it off
+            if (pendingSOS !== sos || isTooOld(sos)) return 'It was not sent in time.';
+            if (registered && !registered.success) return `${registered.error}.`;
+
+            const result = registered && await request('send-sos', {
+                requestId: sos.requestId,
+                type: sos.type,
+                location: currentLocation,
+                locationAge: Math.round((Date.now() - locatedAt) / 1000),
+                description: sos.description
+            });
+            if (!result) {
+                // After a change of network a connection can look alive without working
+                if (failedTries % 2 === 1) socket.disconnect().connect();
+                return 'rubiSOS does not answer.';
+            }
+            if (!result.success) return `${result.error}.`;
+
+            if (pendingSOS !== sos) {
+                // Called off while it was being sent
+                if (result.isActive) {
+                    const ended = await request('cancel-alert', { alertId: result.alertId, reason: 'false-alarm' });
+                    if (!ended?.success) showActiveAlert(result.alert); // still active, so show it
+                }
+                return null;
+            }
+
+            setPendingSOS(null);
+            if (!result.isActive) return null; // it arrived earlier, and has ended since
+            showActiveAlert(result.alert);
+            const count = result.helpersNotified;
+            showToast(count > 0 ? `SOS sent! ${count} helper${count === 1 ? '' : 's'} alerted` : 'SOS sent', 'success');
+            return null;
         }
 
-        function showActiveAlert({ alertId, responders, question = null, endedBy, canAskMore = false }) {
+        // Waits for GPS, but not long: an SOS with an older position is better than none
+        async function findFreshLocation() {
+            if (Date.now() - locatedAt < FRESH_FOR) return;
+            const fresh = getCurrentLocation(true);
+            await (currentLocation ? Promise.race([fresh, new Promise(resolve => setTimeout(resolve, LOCATION_WAIT))]) : fresh);
+        }
+
+        // Our alert went out with an older position: send the right one as soon as the phone knows it
+        let isCorrecting = false;
+        async function correctLocation(alertId) {
+            if (isCorrecting) return;
+            isCorrecting = true;
+            while (currentAlertId === alertId) {
+                const isFresh = Date.now() - locatedAt < FRESH_FOR || await getCurrentLocation(true);
+                if (currentAlertId !== alertId) break;
+                if (isFresh && (await request('correct-location', { alertId, location: currentLocation }))?.success) break;
+                await new Promise(resolve => setTimeout(resolve, 3000));
+            }
+            isCorrecting = false;
+        }
+
+        // Says clearly when nobody is coming, for as long as that is so
+        let ownAlert = null;
+        function showAloneWarning() {
+            const isAlone = document.getElementById('respondersList').children.length === 0;
+            const { helpersNotified = 0, isWidened = false, question = null } = ownAlert || {};
+            const number = emergencyNumber(currentUser?.phone);
+            let warning = '';
+            if (isAlone && question !== 'ended') {
+                if (helpersNotified === 0) warning = `⚠️ No helpers are nearby. Call ${number} now.`;
+                else if (isWidened) warning = `⚠️ Nobody is coming yet. Call ${number} now.`;
+            }
+            document.getElementById('aloneWarning').textContent = warning;
+            document.getElementById('aloneWarning').style.display = warning ? 'block' : 'none';
+            document.getElementById('respondersList').style.display = isAlone && helpersNotified === 0 ? 'none' : 'block';
+        }
+
+        function showActiveAlert(alert) {
+            const { alertId, responders, question = null, endedBy, canAskMore = false } = alert;
             currentAlertId = alertId;
+            ownAlert = alert;
             document.getElementById('respondersList').innerHTML = '';
             responders.forEach(showResponder);
+            showAloneWarning();
+            if (alert.hasOldLocation) correctLocation(alertId);
 
             alertQuestion = question;
             const questionBox = document.getElementById('alertQuestion');
@@ -1836,13 +2034,13 @@
             moreHelpBtn.style.display = canAskMore || question ? 'block' : 'none';
             document.getElementById('cancelAlertBtn').style.display = question === 'ended' ? 'none' : 'block';
             document.getElementById('activeAlertSection').style.display = 'block';
-            document.getElementById('screen-home').classList.add('has-alert');
+            updateHome();
         }
 
         function hideActiveAlert() {
             currentAlertId = null;
             document.getElementById('activeAlertSection').style.display = 'none';
-            document.getElementById('screen-home').classList.remove('has-alert');
+            updateHome();
         }
 
         // Tells the server we are coming. Resolves with the trip details, or null if it was refused.
@@ -2007,9 +2205,13 @@
         const typeInfo = (type) => ALERT_TYPES[type] || ALERT_TYPES.other;
 
         function showWarning(id, warning) {
+            showNote(id, warning ? `⚠️ ${warning}` : '');
+        }
+
+        function showNote(id, note) {
             const box = document.getElementById(id);
-            box.textContent = warning ? `⚠️ ${warning}` : '';
-            box.style.display = warning ? 'block' : 'none';
+            box.textContent = note || '';
+            box.style.display = note ? 'block' : 'none';
         }
 
         // Show incoming alert modal
@@ -2023,6 +2225,7 @@
             document.getElementById('alertDistance').textContent = data.distance;
             document.getElementById('alertETA').textContent = data.eta;
             document.getElementById('alertLocation').textContent = data.address;
+            showNote('alertLocationNote', data.locationNote);
             document.getElementById('alertMapLink').href =
                 `https://www.google.com/maps/search/?api=1&query=${data.location.lat},${data.location.lng}`;
 
@@ -2056,6 +2259,7 @@
             document.getElementById('navDetails').textContent = data.description || '';
             document.getElementById('navDetails').style.display = data.description ? '' : 'none';
             document.getElementById('navAddress').textContent = data.destination.address;
+            showNote('navLocationNote', data.locationNote);
             document.getElementById('navDistance').textContent = data.distance;
             document.getElementById('navETA').textContent = data.eta.formatted;
             document.getElementById('navCallLink').href = `tel:${data.senderPhone}`;
@@ -2097,6 +2301,7 @@
                 </span>
             `;
             item.dataset.updatedAt = Date.now() - data.secondsAgo * 1000;
+            showAloneWarning();
             refreshResponderAges();
         }
 
@@ -2119,6 +2324,7 @@
             if (isComing && locationWatch === null && navigator.geolocation) {
                 locationWatch = navigator.geolocation.watchPosition(({ coords }) => {
                     currentLocation = { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
+                    locatedAt = Date.now();
                     if (locationTimer === null) locationTimer = setTimeout(sendProgress, locationInterval);
                 }, error => console.error('Could not follow the location:', error), { enableHighAccuracy: true });
             } else if (!isComing && locationWatch !== null) {
@@ -2214,6 +2420,7 @@
             ['user', 'token', 'notifications', 'responses'].forEach(key => localStorage.removeItem(`rubisos_${key}`));
             if (socket) socket.disconnect();
             currentUser = null;
+            setPendingSOS(null);
             currentAlertId = null;
             incomingAlertData = null;
             setJourney(null);
@@ -2237,8 +2444,9 @@
 
         // The server no longer knows this login. Reloading also picks up a new version of the app.
         function endExpiredSession() {
+            const lostSOS = Boolean(pendingSOS);
             endLocalSession('');
-            sessionStorage.setItem('rubisos_expired', '1');
+            sessionStorage.setItem('rubisos_expired', lostSOS ? 'sos' : '1');
             location.reload();
         }
 
@@ -2523,13 +2731,15 @@
         function updateUserDisplay() {
             updateSoundHint();
             updateNotificationCard();
+            setCallButtons();
             if (currentUser) {
                 document.getElementById('userNameDisplay').textContent = `Welcome, ${currentUser.name}`;
             }
         }
 
-        // Geolocation. Resolves with the location, or null if it is unavailable.
-        function getCurrentLocation() {
+        // Geolocation. Resolves with the location, or null if it is unavailable. isQuiet: without a message.
+        let isLocationBlocked = false;
+        function getCurrentLocation(isQuiet = false) {
             return new Promise((resolve) => {
                 if (!navigator.geolocation) {
                     resolve(null);
@@ -2542,12 +2752,15 @@
                             lng: position.coords.longitude,
                             accuracy: position.coords.accuracy
                         };
+                        locatedAt = Date.now();
+                        isLocationBlocked = false;
                         if (socket && socket.connected) registerWithServer(); // share it right away
                         resolve(currentLocation);
                     },
                     (error) => {
                         console.error('Location error:', error);
-                        showToast('Please enable location services', 'error');
+                        isLocationBlocked = error.code === error.PERMISSION_DENIED;
+                        if (!isQuiet) showToast('Please enable location services', 'error');
                         resolve(null);
                     },
                     { enableHighAccuracy: true, timeout: 10000 }
