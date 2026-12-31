@@ -181,7 +181,7 @@ test('another alert being cancelled does not close your navigation', async () =>
     await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
     assert.equal(await helper.locator('#navigationModal.active').count(), 1);
     await helper.click('#markArrivedBtn');
-    await toast(first, 'Helper has arrived');
+    await first.locator('#arrivedModal.active', { hasText: 'Helper has arrived' }).waitFor();
 });
 
 test('a helper stays reachable when an older connection closes', async () => {
@@ -250,7 +250,7 @@ test('a helper who has arrived is not shown as having declined', async () => {
     await card.click();
     await helper.click('#acceptAlertBtn'); // changed their mind
     await helper.click('#markArrivedBtn');
-    await toast(sender, 'Pete has arrived');
+    await sender.locator('#arrivedModal.active', { hasText: 'Pete has arrived' }).waitFor();
     await helper.evaluate(() => navigateTo('live-alerts'));
     await card.filter({ hasText: 'You have arrived' }).click();
     await helper.locator('#navigationModal.active #endAlertBtn').waitFor();

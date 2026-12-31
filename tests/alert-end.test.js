@@ -254,6 +254,7 @@ test('on screen: arriving asks the caller, a helper ends it, the caller reopens 
     assert.equal(await helper.locator('#endAlertBtn').isVisible(), false);
     await helper.click('#markArrivedBtn');
     await sender.locator('#alertQuestion', { hasText: 'Are you safe now?' }).waitFor();
+    await sender.click('#arrivedOk');
     await sender.locator('#moreHelpBtn').waitFor();
 
     await helper.click('#tripCard');

@@ -404,6 +404,15 @@
         }
         .responder-item:last-child { border-bottom: none; }
         .responder-name { font-weight: 600; }
+        /* Who is on the way to the caller, or with them */
+        #respondersList:not(:empty) { padding: 0; background: none; }
+        #respondersList .responder-item {
+            flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; padding: 14px; border: 0; border-radius: 12px; background: #0b6b2b;
+        }
+        #respondersList .responder-name { width: 100%; font-size: 20px; overflow-wrap: anywhere; }
+        #respondersList .responder-eta { font-size: 16px; }
+        #respondersList .responder-age { font-size: 13px; }
+        #respondersList a { color: #fff; font-weight: 600; }
         .responder-eta {
             background: #44ff44;
             color: #000;
@@ -1020,6 +1029,16 @@
             <button class="btn btn-success" id="alertOverOk">OK</button>
         </div>
     </div>
+    <!-- For the caller: a helper is there -->
+    <div class="alert-modal" id="arrivedModal" role="alert">
+        <div class="alert-content" style="border-color: #44ff44; text-align: center;">
+            <div style="font-size: 64px;">📍</div>
+            <h2 id="arrivedTitle" style="margin: 10px 0; font-size: 30px; color: #44ff44; overflow-wrap: anywhere;"></h2>
+            <p style="margin-bottom: 20px; font-size: 18px;">Help is here. If you can't see them, call out or phone them.</p>
+            <div id="arrivedList"></div>
+            <button class="btn btn-success" id="arrivedOk">OK</button>
+        </div>
+    </div>
     <div class="alert-modal" id="incomingAlertModal">
         <div class="alert-content">
             <div class="alert-header">
@@ -1267,6 +1286,7 @@
             document.getElementById('moreHelpBtn').addEventListener('click', handleMoreHelp);
             document.getElementById('endAlertBtn').addEventListener('click', handleEndAlert);
             document.getElementById('alertOverOk').addEventListener('click', confirmAlertOver);
+            document.getElementById('arrivedOk').addEventListener('click', confirmArrival);
             document.getElementById('toldCloseBtn').addEventListener('click', () => {
                 socket.emit('close-who-knows', { alertId: whoKnowsAlertId });
                 showWhoKnows(null);
@@ -1400,13 +1420,12 @@
 
             // Help is coming
             socket.on('help-coming', (data) => {
-                showToast(`${data.responderName} is coming! ETA: ${data.eta}`, 'success');
-                showResponder(data);
+                showHelpComing(data);
 
                 addNotification({
                     type: 'response',
-                    title: '✅ Help Coming',
-                    message: `${data.responderName} is on the way (${data.eta})`,
+                    title: '🚗 Help Is on the Way',
+                    message: `${data.responderName} is on the way to you (${data.eta})`,
                     data: data,
                     timestamp: new Date()
                 });
@@ -1420,8 +1439,7 @@
 
             // Responder arrived
             socket.on('responder-arrived', (data) => {
-                showToast(`${data.responderName} has arrived!`, 'success', 6000);
-                showResponder(data);
+                showResponder(data); // the message about it comes with the alert's new state
 
                 addNotification({
                     type: 'response',
@@ -2041,6 +2059,7 @@
             document.getElementById('respondersList').innerHTML = '';
             responders.forEach(showResponder);
             showAloneWarning();
+            showArrival(alert);
             if (alert.hasOldLocation) correctLocation(alertId);
 
             alertQuestion = question;
@@ -2066,8 +2085,57 @@
             shareLocationWhileComing();
         }
 
+        // Says who is there, until the caller has read it
+        const arrivalsRead = new Set(); // alert and phone, in case the server's news crosses our answer
+        let arrivalsShown = [];
+        function showArrival({ alertId, responders, question }) {
+            const arrived = question === 'ended' ? [] : responders.filter(r => (
+                r.status === 'arrived' && !r.isArrivalSeen && !arrivalsRead.has(alertId + r.responderPhone)
+            ));
+            const isNews = arrived.some(r => !arrivalsShown.includes(r.responderPhone));
+            arrivalsShown = arrived.map(r => r.responderPhone);
+            if (arrived.length === 0) {
+                closeModal('arrivedModal');
+                return;
+            }
+            const names = arrived.map(r => r.responderName).join(' and ');
+            document.getElementById('arrivedTitle').textContent = `${names} ${arrived.length === 1 ? 'has' : 'have'} arrived`;
+            document.getElementById('arrivedList').innerHTML = arrived.map(r => `
+                <a class="btn btn-secondary" href="tel:${escapeHtml(r.responderPhone)}"
+                   style="display: block; text-decoration: none; overflow-wrap: anywhere;">📞 Call ${escapeHtml(r.responderName)}</a>
+            `).join('');
+            document.getElementById('arrivedModal').classList.add('active');
+            if (isNews) alertCaller();
+        }
+
+        // The card stays on the home screen, so take the caller there, but not while they are writing
+        function showHelpComing(data) {
+            if (data.alertId !== currentAlertId) return;
+            showResponder(data);
+            if (!document.activeElement?.matches('input, textarea, select')) showScreen('screen-home');
+            showToast(`🚗 ${data.responderName} is on the way to you`, 'success', 6000);
+            alertCaller();
+        }
+
+        // A noise could give the caller away
+        function alertCaller() {
+            if (ownAlert.isQuiet) return;
+            playChime();
+            if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        }
+
+        function confirmArrival() {
+            const phones = arrivalsShown;
+            phones.forEach(phone => arrivalsRead.add(currentAlertId + phone));
+            arrivalsShown = [];
+            closeModal('arrivedModal');
+            request('read-arrival', { alertId: currentAlertId, phones });
+        }
+
         function hideActiveAlert() {
             currentAlertId = null;
+            arrivalsShown = [];
+            closeModal('arrivedModal');
             document.getElementById('activeAlertSection').style.display = 'none';
             updateHome();
             shareLocationWhileComing();
@@ -2346,17 +2414,14 @@
                 item.dataset.phone = data.responderPhone;
                 list.appendChild(item);
             }
+            const hasArrived = data.status === 'arrived';
             item.innerHTML = `
-                <span class="responder-name">${escapeHtml(data.responderName)}<br>
-                    <a href="tel:${escapeHtml(data.responderPhone)}" style="color: #44ff44; font-size: 14px;">📞 ${escapeHtml(data.responderPhone)}</a>
-                </span>
-                <span style="text-align: right;">
-                    <span class="responder-eta">${data.status === 'arrived' ? '📍 Arrived' : escapeHtml(data.eta)}</span>
-                    ${data.status === 'arrived' ? '' : `
-                        <span style="display: block; font-size: 14px; margin-top: 8px;">${escapeHtml(data.distance)}</span>
-                        <span class="responder-age" style="font-size: 12px; color: #888;"></span>
-                    `}
-                </span>
+                <span class="responder-name">${hasArrived ? '📍' : '🚗'} ${escapeHtml(data.responderName)} ${hasArrived ? 'has arrived' : 'is on the way to you'}</span>
+                ${hasArrived ? '' : `
+                    <span><span class="responder-eta">${escapeHtml(data.eta)}</span> ${escapeHtml(data.distance)}</span>
+                    <span class="responder-age"></span>
+                `}
+                <a href="tel:${escapeHtml(data.responderPhone)}">📞 Call ${escapeHtml(data.responderPhone)}</a>
             `;
             item.dataset.updatedAt = Date.now() - data.secondsAgo * 1000;
             showAloneWarning();

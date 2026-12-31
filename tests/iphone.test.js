@@ -86,6 +86,7 @@ test('after sending an SOS the caller sees who is coming and how to end it, with
     await sender.locator('#respondersList', { hasText: 'Hal' }).waitFor();
     await helper.click('#markArrivedBtn');
     await sender.locator('#alertQuestion', { hasText: 'Are you safe' }).waitFor();
+    await sender.click('#arrivedOk');
     for (const id of ['#alertQuestion', '#respondersList', '#safeBtn', '#moreHelpBtn']) assert.equal(await isOnScreen(sender, id), true, id);
     await sender.click('#safeBtn');
     await sender.locator('#sosBtn').waitFor();
@@ -127,6 +128,7 @@ test('the numbers on the home screen are real', async t => {
     await helper.click('#acceptAlertBtn');
     await helper.click('#markArrivedBtn');
     await shows('#statResponded', '1');
+    await sender.click('#arrivedOk');
     await sender.click('#safeBtn');
     await shows('#statAlerts', '0');
 });
