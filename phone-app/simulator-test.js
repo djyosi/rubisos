@@ -135,7 +135,8 @@ async function run() {
         await simctl('launch', 'booted', 'com.apple.Preferences');
         const hiddenAt = Date.now();
         // From 2.8 to 0.4 km away, at a speed that takes the whole time
-        await simctl('location', 'booted', 'start', `--speed=${(2400 / (BACKGROUND_MINUTES * 60)).toFixed(2)}`, spot(2.8), spot(0.4));
+        simctl('location', 'booted', 'start', `--speed=${(2400 / (BACKGROUND_MINUTES * 60)).toFixed(2)}`, spot(2.8), spot(0.4))
+            .catch(error => console.log('The route ended:', error.message)); // some versions answer only at its end
         await wait(15);
         await picture('3-other-app-open');
         await wait(BACKGROUND_MINUTES * 60 - 15);
