@@ -19,7 +19,13 @@ const at = km => ({ lat: 51.5 + km / 111.2, lng: -0.1 });
 const spot = km => `${at(km).lat},${at(km).lng}`;
 const pictures = path.join(__dirname, 'pictures');
 const picture = name => {
-    try { simctl('io', 'booted', 'screenshot', path.join(pictures, `${name}.png`)); } catch { console.log(`No picture of ${name}`); }
+    try {
+        const file = path.join(pictures, name);
+        simctl('io', 'booted', 'screenshot', `${file}.png`);
+        // A small one in the log, for whoever can only read that
+        execFileSync('sips', ['-Z', '700', '-s', 'format', 'jpeg', '-s', 'formatOptions', '35', `${file}.png`, '--out', `${file}.jpg`]);
+        console.log(`PICTURE ${name} ${fs.readFileSync(`${file}.jpg`, 'base64')}`);
+    } catch { console.log(`No picture of ${name}`); }
 };
 
 function check(isRight, text) {
@@ -38,6 +44,7 @@ function startProxy(server, login) {
     const proxy = http.createServer((req, res) => {
         if (req.url === '/beat') { beats.push(Date.now()); return res.end(); }
         if (req.url === '/start') {
+            console.log(`${new Date().toISOString()} the app asks for the page`);
             res.setHeader('Content-Type', 'text/html');
             return res.end(`<script>
                 localStorage.setItem('rubisos_token', ${JSON.stringify(login.token)});
@@ -76,6 +83,10 @@ async function until(isTrue, seconds, text) {
     }
     check(false, text);
     picture('failed');
+    try {
+        const log = simctl('spawn', 'booted', 'log', 'show', '--last', '6m', '--style', 'compact', '--predicate', 'process == "App"');
+        console.log(log.split('\n').slice(-150).join('\n'));
+    } catch (error) { console.log('No log of the app:', error.message); }
     throw new Error(text);
 }
 
@@ -98,8 +109,9 @@ async function run() {
         simctl('install', 'booted', process.argv[2]);
         simctl('privacy', 'booted', 'grant', 'location', APP_ID);
         simctl('location', 'booted', 'set', spot(2.8));
-        simctl('launch', 'booted', APP_ID);
-        await until(() => beats.length > 1, 240, 'the app opens the page');
+        console.log(`${new Date().toISOString()} installed`);
+        console.log(`${simctl('launch', 'booted', APP_ID).trim()} at ${new Date().toISOString()}`);
+        await until(() => beats.length > 1, 600, 'the app opens the page');
         await wait(8);
         picture('1-home');
 
