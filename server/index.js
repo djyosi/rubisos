@@ -386,8 +386,17 @@ function describeOwnAlert(alert) {
         helpersNotified: alert.recipients.length,
         isWidened: alert.radiusKm >= WIDE_KM,
         hasOldLocation: Boolean(alert.location.oldSince),
+        isQuiet: Boolean(ALERT_TYPES[alert.type].isQuiet),
         description: alert.description
     };
+}
+
+// Also when the app is closed. Where a noise could give the caller away, it comes without a sound.
+function pushToCaller(alert, message) {
+    const caller = inMemoryUsers.get(alert.senderPhone);
+    const devices = push.canPush(caller) ? caller.pushDevices.length : 0;
+    console.log(`📲 "${message.title.split(' ')[0]}" for the caller of ${alert.alertId}: ${devices} devices with notifications`);
+    push.pushTo(caller, { ...message, alertId: alert.alertId, isSilent: Boolean(ALERT_TYPES[alert.type].isQuiet) });
 }
 
 const updateSender = (alert) => emitTo(alert.senderPhone, 'alert-state', describeOwnAlert(alert));
@@ -417,8 +426,8 @@ function checkSender(alert) {
         alert.isAsking = true;
         record(alert, 'asked');
         updateSender(alert);
-        push.pushTo(inMemoryUsers.get(alert.senderPhone), {
-            title: '❓ Do you still need help?', body: 'Open rubiSOS and tell us how you are.', alertId: alert.alertId
+        pushToCaller(alert, {
+            title: '❓ Do you still need help?', body: 'Open rubiSOS and tell us how you are.'
         });
         scheduleCheck(alert);
         return;
@@ -543,6 +552,7 @@ function describeResponder(responder) {
         eta: responder.eta == null ? 'Unknown' : GeoService.formatDuration(responder.eta),
         distance: responder.distance == null ? 'Unknown' : `${responder.distance.toFixed(1)} km`,
         secondsAgo: Math.round((Date.now() - responder.updatedAt) / 1000),
+        isArrivalSeen: Boolean(responder.isArrivalSeen),
         status: responder.status
     };
 }
@@ -563,7 +573,7 @@ function shareProgress(helper) {
             io.to(sender.socketId).emit('responder-progress', { alertId: alert.alertId, isAlmostThere, ...describeResponder(responder) });
         }
         if (isAlmostThere) {
-            push.pushTo(sender, { title: '🚗 Help is almost there', body: `${responder.name} is almost there.`, alertId: alert.alertId });
+            pushToCaller(alert, { title: '🚗 Help is almost there', body: `${responder.name} is almost there.` });
         }
     });
 }
@@ -1085,7 +1095,7 @@ io.on('connection', (socket) => {
             }
 
             if (!alreadyResponding) {
-                push.pushTo(sender, { title: '✅ Help is coming', body: `${responder.name} is on the way. ETA: ${eta.formatted}`, alertId });
+                pushToCaller(alert, { title: `🚗 ${responder.name} is on the way to you`, body: `ETA: ${eta.formatted}. Phone: ${responder.phone}` });
             }
 
             reply(ack, 'navigation-data', { success: true, ...describeJourney(alert, responder) });
@@ -1129,7 +1139,7 @@ io.on('connection', (socket) => {
             if (sender?.socketId) {
                 io.to(sender.socketId).emit('responder-withdrew', { alertId, responderPhone: responder.phone, message });
             }
-            push.pushTo(sender, { title: '⚠️ A helper can no longer come', body: message, alertId });
+            pushToCaller(alert, { title: '⚠️ A helper can no longer come', body: message });
 
             updateSender(alert);
             reply(ack, 'response-withdrawn', { success: true, alertId });
@@ -1171,11 +1181,7 @@ io.on('connection', (socket) => {
                 if (sender?.socketId) {
                     io.to(sender.socketId).emit('responder-arrived', { alertId, ...describeResponder(responder) });
                 }
-                push.pushTo(sender, {
-                    title: '📍 Help has arrived',
-                    body: `${responder.name} has arrived. Phone: ${responder.phone}`,
-                    alertId
-                });
+                pushToCaller(alert, { title: `📍 ${responder.name} has arrived`, body: `Phone: ${responder.phone}` });
                 announceEnough(alert);
                 updateSender(alert);
                 console.log(`🎉 ${responder.userId} arrived at alert ${alertId}`);
@@ -1186,6 +1192,19 @@ io.on('connection', (socket) => {
             console.error('Mark arrived error:', error);
             reply(ack, 'response-error', { success: false, error: error.message });
         }
+    });
+
+    // The caller has read who is there
+    socket.on('read-arrival', (data, ack) => {
+        const alert = inMemoryAlerts.get(data?.alertId);
+        const isOwn = Boolean(alert) && alert.senderPhone === socket.userPhone;
+        const phones = Array.isArray(data?.phones) ? data.phones : [];
+        if (isOwn) {
+            alert.responders
+                .filter(r => r.status === 'arrived' && phones.includes(r.phone))
+                .forEach(r => { r.isArrivalSeen = true; });
+        }
+        if (typeof ack === 'function') ack({ success: isOwn });
     });
 
     // Finds the user's own alert, or answers that there is none
@@ -1227,8 +1246,8 @@ io.on('connection', (socket) => {
             alert.endedBy = helper.name;
             endAlert(alert, { reason: 'ended', helperName: helper.name, helperPhone: helper.phone });
             updateSender(alert);
-            push.pushTo(inMemoryUsers.get(alert.senderPhone), {
-                title: `✅ ${helper.name} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.', alertId: alert.alertId
+            pushToCaller(alert, {
+                title: `✅ ${helper.name} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.'
             });
             reply(ack, 'alert-ended', { success: true, alertId: alert.alertId });
             console.log(`✅ Alert ${alert.alertId} ended by ${helper.userId}`);
@@ -1247,6 +1266,7 @@ io.on('connection', (socket) => {
             alert.endedBy = null;
             alert.end = null;
             record(alert, 'reopened');
+            alert.responders.forEach(r => { r.isArrivalSeen = r.status === 'arrived'; }); // no news anymore
             keepGoing(alert);
             const helpersNotified = askForMore(alert);
             alert.responders.forEach(({ phone }) => {

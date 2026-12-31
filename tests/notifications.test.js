@@ -147,7 +147,7 @@ test('the sender gets a push when someone is coming', async t => {
     await sendSOS(sender);
     await helper.click('#acceptAlertBtn');
     await helper.locator('#navigationModal.active').waitFor();
-    assert.match(pushesTo('https://web.push.apple.com/fay').at(-1).body, /Gus/);
+    assert.match(pushesTo('https://web.push.apple.com/fay').at(-1).title, /Gus is on the way to you/);
 });
 
 test('logging out stops pushes to that device', async t => {
@@ -256,16 +256,16 @@ test('the sender learns who has arrived, with a number to call, even with the ap
     await helper.click('#markArrivedBtn');
     await helper.locator('#toast', { hasText: 'Marked as arrived' }).waitFor();
     const arrival = pushesTo(endpoint).at(-1);
-    assert.match(arrival.title, /arrived/i);
-    assert.ok(arrival.body.includes('Oz') && arrival.body.includes(helperPhone), arrival.body);
-    await entry.filter({ hasText: 'Arrived' }).waitFor();
+    assert.match(arrival.title, /Oz has arrived/);
+    assert.ok(arrival.body.includes(helperPhone), arrival.body);
+    await entry.filter({ hasText: 'has arrived' }).waitFor();
     assert.equal(await entry.count(), 1);
     await sender.evaluate(() => navigateTo('notifications'));
     await sender.locator('#notificationsList', { hasText: `Oz has arrived. Phone: ${helperPhone}` }).waitFor();
     assert.equal(await sender.locator('#notificationsList button').count(), 0); // "View Alert" is for helpers
 
     await sender.reload();
-    await entry.filter({ hasText: 'Arrived' }).waitFor();
+    await entry.filter({ hasText: 'has arrived' }).waitFor();
     await callLink.waitFor();
 
     const sent = pushesTo(endpoint).length;
