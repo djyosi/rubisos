@@ -13,6 +13,7 @@
     <script src="app-name.js"></script>
     <script src="alert-types.js"></script>
     <script src="live-alerts.js"></script>
+    <script src="phone-app.js"></script>
     <script src="attention.js"></script>
     <script src="find-caller.js"></script>
     <style>
@@ -1213,7 +1214,7 @@
             }
 
             // Safari and the icon on the Home Screen each have their own login.
-            const isIPhoneBrowser = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+            const isIPhoneBrowser = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone && !phoneApp;
             document.getElementById('homeScreenHint').style.display = isIPhoneBrowser ? 'block' : 'none';
 
             if (localCode) {
@@ -1755,7 +1756,7 @@
         async function handleRegister(e) {
             e.preventDefault();
             // Asked now because iPhones only show the question as a direct result of a tap
-            if (pushSupported() && Notification.permission === 'default') enableNotifications();
+            if (pushSupported() && pushPermission() === 'default') enableNotifications();
 
             const name = document.getElementById('regName').value.trim();
             const dateOfBirth = document.getElementById('regDOB').value;
@@ -2527,6 +2528,7 @@
         let locationInterval = 10000; // ms between updates
 
         function shareLocationWhileComing() {
+            shareInBackground(journey?.status === 'coming');
             const isNeeded = journey?.status === 'coming' || isFinding || Boolean(currentAlertId);
             if (isNeeded && locationWatch === null && navigator.geolocation) {
                 locationWatch = navigator.geolocation.watchPosition(locationFound, error => console.error('Could not follow the location:', error), { enableHighAccuracy: true });

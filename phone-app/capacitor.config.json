@@ -1,0 +1,14 @@
+{
+  "appId": "app.helphood.phone",
+  "appName": "HelpHood",
+  "webDir": "www",
+  "backgroundColor": "#1a1a2e",
+  "server": {
+    "url": "https://rubisos.onrender.com",
+    "errorPath": "offline.html"
+  },
+  "ios": { "contentInset": "never" },
+  "plugins": {
+    "PushNotifications": { "presentationOptions": [] }
+  }
+}

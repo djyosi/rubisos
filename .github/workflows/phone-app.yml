@@ -1,0 +1,30 @@
+name: iPhone app
+on:
+  push:
+    paths: [phone-app/**, client/phone-app.js, .github/workflows/phone-app.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts && npm ci --prefix server && npm ci --prefix phone-app
+      - name: Build the app
+        run: npm run build:simulator --prefix phone-app
+      - name: Compile the version for real phones, without signing
+        working-directory: phone-app
+        run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build-phone CODE_SIGNING_ALLOWED=NO build | tail -5
+      - name: Start a simulated iPhone
+        run: |
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key) | reverse[] | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$id" && xcrun simctl bootstatus "$id"
+      - name: Share the location with another app open
+        run: node phone-app/simulator-test.js phone-app/build/Build/Products/Debug-iphonesimulator/App.app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: phone-app/pictures }

@@ -12,6 +12,7 @@ const APP_NAME = require('../client/app-name');
 const { serveNamed } = require('./services/pages');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
+const applePush = require('./services/apple-push');
 const { isAvailable } = require('./services/availability');
 const { checkArrival, NEARBY_KM } = require('./services/arrival');
 const { findAddress } = require('./services/geocoding');
@@ -871,8 +872,34 @@ app.post('/api/users/push-subscription', (req, res) => {
     if (!user || !subscription) {
         return res.status(400).json({ success: false, error: 'Invalid subscription' });
     }
-    push.addDevice(user, req.session.id, subscription);
+    push.addDevice(user, req.session.id, { subscription });
     res.json({ success: true });
+});
+
+// The same for the iPhone app, which has an address from Apple instead
+app.post('/api/users/apple-device', (req, res) => {
+    const user = inMemoryUsers.get(req.session.phone);
+    const appleToken = applePush.cleanToken(req.body?.token);
+    if (!user || !appleToken) return res.status(400).json({ success: false, error: 'Invalid device' });
+    // Never let someone count on messages that cannot be sent
+    if (!applePush.isReady()) return res.status(503).json({ success: false, error: 'Push messages to the iPhone app are not set up' });
+    push.addDevice(user, req.session.id, { appleToken });
+    res.json({ success: true });
+});
+
+// The phone app sends its location here while the helper is on their way, also with the phone locked. The answer
+// tells it when to stop. Nothing is kept from someone who is not on their way.
+app.post('/api/users/journey-location', (req, res) => {
+    const user = inMemoryUsers.get(req.session.phone);
+    const location = cleanLocation(req.body?.location);
+    if (!user || !location) return res.status(400).json({ success: false, error: 'Your location is not valid' });
+    const isComing = () => findJourney(user)?.status === 'coming';
+    if (isComing()) {
+        user.currentLocation = { ...location, timestamp: new Date() };
+        user.lastActive = new Date();
+        shareProgress(user);
+    }
+    res.json({ success: true, isComing: isComing() });
 });
 
 // Active alerts this user may see

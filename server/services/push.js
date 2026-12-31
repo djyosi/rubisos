@@ -1,5 +1,6 @@
 // services/push.js - Push messages, which arrive even when the app is closed
 const webpush = require('web-push');
+const applePush = require('./apple-push');
 
 const createKeys = webpush.generateVAPIDKeys;
 
@@ -30,10 +31,12 @@ function cleanSubscription(subscription) {
 
 const canPush = (user) => user?.pushEnabled !== false && !!user?.pushDevices?.length;
 
+// address: { subscription } for a browser or web app, { appleToken } for the iPhone app
 // sessionId ties the device to a login, so logging out stops its messages
-function addDevice(user, sessionId, subscription) {
-    const others = (user.pushDevices || []).filter(d => d.subscription.endpoint !== subscription.endpoint);
-    user.pushDevices = [...others, { sessionId, subscription }].slice(-10);
+function addDevice(user, sessionId, address) {
+    const nameOf = ({ subscription, appleToken }) => subscription?.endpoint || appleToken;
+    const others = (user.pushDevices || []).filter(d => nameOf(d) !== nameOf(address));
+    user.pushDevices = [...others, { sessionId, ...address }].slice(-10);
 }
 
 function removeSession(user, sessionId) {
@@ -45,12 +48,13 @@ function pushTo(user, message) {
     if (!canPush(user)) return;
     user.pushDevices.forEach(async (device) => {
         try {
-            await webpush.sendNotification(device.subscription, JSON.stringify(message), {
+            if (device.appleToken) await applePush.send(device.appleToken, message);
+            else await webpush.sendNotification(device.subscription, JSON.stringify(message), {
                 urgency: 'high', TTL: 60 * 60, timeout: 10000
             });
         } catch (error) {
             console.error('Push failed:', error.statusCode || '', error.message);
-            if (error.statusCode === 404 || error.statusCode === 410) {
+            if (error.isGone || error.statusCode === 404 || error.statusCode === 410) {
                 user.pushDevices = user.pushDevices.filter(d => d !== device);
             }
         }

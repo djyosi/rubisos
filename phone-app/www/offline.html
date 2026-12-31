@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>No connection</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 24px; box-sizing: border-box; background: #1a1a2e; color: #fff; font: 18px -apple-system, sans-serif; text-align: center; }
+        a, button { display: block; padding: 18px; border: 0; border-radius: 12px; color: #fff; font: inherit; font-weight: 600; text-decoration: none; }
+        a { background: #c81e1e; }
+        button { background: #444; }
+    </style>
+</head>
+<body>
+    <h1>No connection</h1>
+    <p>You cannot send or receive an SOS right now. In danger? Call the emergency services.</p>
+    <!-- 112 reaches them from a mobile phone in the UK, the EU, Israel and many other countries -->
+    <a href="tel:112">📞 Call 112</a>
+    <button id="retry">Try again</button>
+    <script>
+        const retry = () => { window.location.href = 'https://rubisos.onrender.com'; };
+        document.getElementById('retry').addEventListener('click', retry);
+        window.addEventListener('online', retry);
+        setInterval(retry, 15000);
+    </script>
+</body>
+</html>

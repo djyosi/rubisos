@@ -1,0 +1,137 @@
+// Runs the real app on a simulated iPhone: a helper accepts an SOS and opens another app. Does the caller still see
+// them come closer, and does it stop when the alert is over? Needs a Mac with Xcode, and the app built with
+// npm run build:simulator. Pictures go to phone-app/pictures.
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { io } = require('socket.io-client');
+const { startServer } = require('../tests/helpers');
+
+const APP_ID = 'app.helphood.phone';
+const PORT = 4600; // also in build:simulator
+const BACKGROUND_MINUTES = Number(process.env.BACKGROUND_MINUTES) || 8;
+const wait = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
+const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+const at = km => ({ lat: 51.5 + km / 111.2, lng: -0.1 });
+const spot = km => `${at(km).lat},${at(km).lng}`;
+const pictures = path.join(__dirname, 'pictures');
+const picture = name => simctl('io', 'booted', 'screenshot', path.join(pictures, `${name}.png`));
+
+function check(isRight, text) {
+    console.log(`${isRight ? 'ok' : 'FAILED'} - ${text}`);
+    if (!isRight) process.exitCode = 1;
+}
+
+// In front of the server: logs the app in, taps Accept, and sees what the phone sends
+const sent = []; // times of locations from the app itself
+const beats = []; // times that the page was running
+function startProxy(server, login) {
+    const inPage = `<script>
+        setInterval(() => fetch('/beat'), 5000);
+        setInterval(() => { if (document.querySelector('#incomingAlertModal.active')) document.getElementById('acceptAlertBtn').click(); }, 1000);
+    </script></body>`;
+    const proxy = http.createServer((req, res) => {
+        if (req.url === '/beat') { beats.push(Date.now()); return res.end(); }
+        if (req.url === '/start') {
+            res.setHeader('Content-Type', 'text/html');
+            return res.end(`<script>
+                localStorage.setItem('rubisos_token', ${JSON.stringify(login.token)});
+                localStorage.setItem('rubisos_user', ${JSON.stringify(JSON.stringify(login.user))});
+                location.replace('/');
+            </script>`);
+        }
+        if (req.url === '/api/users/journey-location') sent.push(Date.now());
+        const headers = { ...req.headers, 'accept-encoding': 'identity' };
+        req.pipe(http.request({ port: server.port, path: req.url, method: req.method, headers }, answer => {
+            if (req.url !== '/') { res.writeHead(answer.statusCode, answer.headers); return answer.pipe(res); }
+            let html = '';
+            answer.setEncoding('utf8').on('data', chunk => { html += chunk; }).on('end', () => {
+                res.setHeader('Content-Type', 'text/html');
+                res.end(html.replace('</body>', () => inPage));
+            });
+        }).on('error', () => res.destroy()));
+    });
+    proxy.on('upgrade', (req, socket, head) => {
+        const upstream = net.connect(server.port, () => {
+            const headers = req.rawHeaders.reduce((text, value, i) => text + (i % 2 ? `${value}\r\n` : `${value}: `), '');
+            upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers}\r\n`);
+            upstream.write(head);
+            socket.pipe(upstream).pipe(socket);
+        });
+        upstream.on('error', () => socket.destroy());
+        socket.on('error', () => upstream.destroy());
+    });
+    return new Promise(resolve => proxy.listen(PORT, () => resolve(proxy)));
+}
+
+async function until(isTrue, seconds, text) {
+    for (let i = 0; i < seconds; i++) {
+        if (isTrue()) return check(true, text);
+        await wait(1);
+    }
+    check(false, text);
+    picture('failed');
+    throw new Error(text);
+}
+
+async function run() {
+    fs.mkdirSync(pictures, { recursive: true });
+    const server = await startServer();
+    const [callerPhone, helperPhone] = ['+447700900101', '+447700900102'];
+    const callerToken = await server.signUp(callerPhone, 'Ann');
+    const token = await server.signUp(helperPhone, 'Ben');
+    const { data: { user } } = await server.request('POST', '/api/auth/resume', { token });
+    const proxy = await startProxy(server, { token, user });
+    const caller = io(server.url, { auth: { token: callerToken } });
+    const ask = (event, data) => caller.timeout(5000).emitWithAck(event, data);
+
+    try {
+        await ask('register', { location: at(0) });
+        simctl('install', 'booted', process.argv[2]);
+        simctl('privacy', 'booted', 'grant', 'location', APP_ID);
+        simctl('location', 'booted', 'set', spot(2.8));
+        simctl('launch', 'booted', APP_ID);
+        await until(() => beats.length > 1, 120, 'the app opens the page');
+        await wait(8);
+        picture('1-home');
+
+        const progress = [];
+        caller.on('responder-progress', news => progress.push({ ...news, at: Date.now() }));
+        const { alertId } = await ask('send-sos', { type: 'medical', location: at(0) });
+        await until(() => sent.length > 0, 60, 'the app shares its location after accepting');
+        picture('2-accepted');
+
+        simctl('launch', 'booted', 'com.apple.Preferences');
+        const hiddenAt = Date.now();
+        // From 2.8 to 0.4 km away, at a speed that takes the whole time
+        simctl('location', 'booted', 'start', `--speed=${(2400 / (BACKGROUND_MINUTES * 60)).toFixed(2)}`, spot(2.8), spot(0.4));
+        await wait(15);
+        picture('3-other-app-open');
+        await wait(BACKGROUND_MINUTES * 60 - 15);
+
+        const times = [hiddenAt, ...sent.filter(time => time > hiddenAt), Date.now()];
+        const longestGap = Math.max(...times.slice(1).map((time, i) => time - times[i])) / 1000;
+        const beatsSince = beats.filter(time => time > hiddenAt).length;
+        console.log(`${times.length - 2} locations in ${BACKGROUND_MINUTES} minutes in the background, longest gap ${longestGap.toFixed(0)} s.`);
+        console.log(`The page itself ran ${beatsSince} of ${BACKGROUND_MINUTES * 12} times.`);
+        check(longestGap < 45, 'locations keep coming with another app open');
+        console.log('The caller saw:', progress.map(({ distance }) => distance).filter((d, i, all) => d !== all[i - 1]).join(', '));
+        check(parseFloat(progress.at(-1)?.distance) < 0.8 || / m$/.test(progress.at(-1)?.distance), 'the caller sees the helper come closer');
+
+        await ask('cancel-alert', { alertId, reason: 'safe' });
+        await wait(25);
+        const count = sent.length;
+        await wait(60);
+        check(sent.length === count, 'nothing is sent once the alert is over');
+        picture('4-alert-over');
+    } finally {
+        caller.close();
+        proxy.close();
+        proxy.closeAllConnections();
+        server.stop();
+    }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => process.exit());
