@@ -18,7 +18,9 @@ const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encodin
 const at = km => ({ lat: 51.5 + km / 111.2, lng: -0.1 });
 const spot = km => `${at(km).lat},${at(km).lng}`;
 const pictures = path.join(__dirname, 'pictures');
-const picture = name => simctl('io', 'booted', 'screenshot', path.join(pictures, `${name}.png`));
+const picture = name => {
+    try { simctl('io', 'booted', 'screenshot', path.join(pictures, `${name}.png`)); } catch { console.log(`No picture of ${name}`); }
+};
 
 function check(isRight, text) {
     console.log(`${isRight ? 'ok' : 'FAILED'} - ${text}`);
@@ -80,7 +82,7 @@ async function until(isTrue, seconds, text) {
 async function run() {
     fs.mkdirSync(pictures, { recursive: true });
     // A simulated iPhone keeps the whole computer busy for minutes after it starts
-    for (let i = 0; i < 24 && os.loadavg()[0] > os.cpus().length * 1.5; i++) await wait(10);
+    for (let i = 0; i < 9 && os.loadavg()[0] > os.cpus().length * 1.5; i++) await wait(10);
     console.log(`Load ${os.loadavg()[0].toFixed(1)} on ${os.cpus().length} processors`);
     const server = await startServer();
     const [callerPhone, helperPhone] = ['+447700900101', '+447700900102'];
