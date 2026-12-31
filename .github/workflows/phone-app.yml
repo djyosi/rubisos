@@ -27,9 +27,11 @@ jobs:
           id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key) | reverse[] | .value[] | select(.name | test("^iPhone [0-9]+e?$"))][0].udid')
           xcrun simctl boot "$id" && xcrun simctl bootstatus "$id"
       - name: Share the location with another app open
+        timeout-minutes: 28
         run: node phone-app/simulator-test.js phone-app/build/Build/Products/Debug-iphonesimulator/App.app
       - name: Stop the simulated iPhone
         if: always()
+        timeout-minutes: 2
         run: xcrun simctl shutdown all
       - uses: actions/upload-artifact@v4
         if: always()

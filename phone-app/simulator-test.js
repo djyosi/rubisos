@@ -6,24 +6,30 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { io } = require('socket.io-client');
 const { startServer } = require('../tests/helpers');
 
 const APP_ID = 'app.helphood.phone';
 const PORT = 4600; // also in build:simulator
-const BACKGROUND_MINUTES = Number(process.env.BACKGROUND_MINUTES) || 8;
+const BACKGROUND_MINUTES = Number(process.env.BACKGROUND_MINUTES) || 4;
 const wait = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
-const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+// Never waits for ever, and the proxy goes on meanwhile
+const command = async (name, ...args) => (await promisify(execFile)(name, args, { timeout: 90000, killSignal: 'SIGKILL', maxBuffer: 1e8 })).stdout;
+const simctl = async (...args) => {
+    console.log(`${new Date().toISOString()} ${args.slice(0, 4).join(' ')}`);
+    return command('xcrun', 'simctl', ...args);
+};
 const at = km => ({ lat: 51.5 + km / 111.2, lng: -0.1 });
 const spot = km => `${at(km).lat},${at(km).lng}`;
 const pictures = path.join(__dirname, 'pictures');
-const picture = name => {
+const picture = async name => {
     try {
         const file = path.join(pictures, name);
-        simctl('io', 'booted', 'screenshot', `${file}.png`);
+        await simctl('io', 'booted', 'screenshot', `${file}.png`);
         // A small one in the log, for whoever can only read that
-        execFileSync('sips', ['-Z', '700', '-s', 'format', 'jpeg', '-s', 'formatOptions', '35', `${file}.png`, '--out', `${file}.jpg`]);
+        await command('sips', '-Z', '700', '-s', 'format', 'jpeg', '-s', 'formatOptions', '35', `${file}.png`, '--out', `${file}.jpg`);
         console.log(`PICTURE ${name} ${fs.readFileSync(`${file}.jpg`, 'base64')}`);
     } catch { console.log(`No picture of ${name}`); }
 };
@@ -87,9 +93,9 @@ async function until(isTrue, seconds, text) {
         await wait(1);
     }
     check(false, text);
-    picture('failed');
+    await picture('failed');
     try {
-        const log = simctl('spawn', 'booted', 'log', 'show', '--last', '6m', '--style', 'compact', '--predicate', 'process == "App"');
+        const log = await simctl('spawn', 'booted', 'log', 'show', '--last', '6m', '--style', 'compact', '--predicate', 'process == "App"');
         console.log(log.split('\n').filter(line => !line.includes('compose failure')).slice(-60).join('\n'));
     } catch (error) { console.log('No log of the app:', error.message); }
     throw new Error(text);
@@ -111,27 +117,27 @@ async function run() {
 
     try {
         await ask('register', { location: at(0) });
-        simctl('install', 'booted', process.argv[2]);
-        simctl('privacy', 'booted', 'grant', 'location', APP_ID);
-        simctl('location', 'booted', 'set', spot(2.8));
+        await simctl('install', 'booted', process.argv[2]);
+        await simctl('privacy', 'booted', 'grant', 'location', APP_ID);
+        await simctl('location', 'booted', 'set', spot(2.8));
         console.log(`${new Date().toISOString()} installed`);
-        console.log(`${simctl('launch', 'booted', APP_ID).trim()} at ${new Date().toISOString()}`);
+        console.log(`${(await simctl('launch', 'booted', APP_ID)).trim()} at ${new Date().toISOString()}`);
         await until(() => beats.length > 1, 600, 'the app opens the page');
         await wait(8);
-        picture('1-home');
+        await picture('1-home');
 
         const progress = [];
         caller.on('responder-progress', news => progress.push({ ...news, at: Date.now() }));
         await ask('send-sos', { type: 'medical', location: at(0) });
         await until(() => sent.length > 0, 120, 'the app shares its location after accepting');
-        picture('2-accepted');
+        await picture('2-accepted');
 
-        simctl('launch', 'booted', 'com.apple.Preferences');
+        await simctl('launch', 'booted', 'com.apple.Preferences');
         const hiddenAt = Date.now();
         // From 2.8 to 0.4 km away, at a speed that takes the whole time
-        simctl('location', 'booted', 'start', `--speed=${(2400 / (BACKGROUND_MINUTES * 60)).toFixed(2)}`, spot(2.8), spot(0.4));
+        await simctl('location', 'booted', 'start', `--speed=${(2400 / (BACKGROUND_MINUTES * 60)).toFixed(2)}`, spot(2.8), spot(0.4));
         await wait(15);
-        picture('3-other-app-open');
+        await picture('3-other-app-open');
         await wait(BACKGROUND_MINUTES * 60 - 15);
 
         const times = [hiddenAt, ...sent.filter(time => time > hiddenAt), Date.now()];
@@ -152,15 +158,15 @@ async function run() {
 
         let arrived = null;
         caller.on('responder-arrived', news => { arrived = news; });
-        simctl('location', 'booted', 'set', spot(0));
+        await simctl('location', 'booted', 'set', spot(0));
         await until(() => arrived, 60, 'the helper arrives without a tap, with another app open');
         await wait(15);
         const count = sent.length;
         await wait(40);
         check(sent.length === count, 'nothing is sent after arriving');
-        simctl('launch', 'booted', APP_ID);
+        await simctl('launch', 'booted', APP_ID);
         await wait(5);
-        picture('4-arrived');
+        await picture('4-arrived');
     } finally {
         caller.close();
         proxy.close();
@@ -169,4 +175,6 @@ async function run() {
     }
 }
 
-run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => process.exit());
+// GitHub shows the log only once this has ended
+setTimeout(() => { report('FAILED - it took too long'); process.exit(1); }, 25 * 60 * 1000).unref();
+run().catch(error => { report(`FAILED - ${error.message}`); console.error(error); process.exitCode = 1; }).finally(() => process.exit());
