@@ -33,6 +33,7 @@ before(async () => {
     });
     await new Promise(resolve => apple.listen(0, resolve));
     server = await startServer({
+        ARRIVED_AFTER_SECONDS: 1,
         APPLE_PUSH_URL: `http://localhost:${apple.address().port}`,
         APPLE_PUSH_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).replace(/\n/g, '\\n'),
         APPLE_PUSH_KEY_ID: 'KEY123',
@@ -73,6 +74,22 @@ test('the location counts only while the helper is on their way, and the answer 
 
     await ann.ask('cancel-alert', { alertId, reason: 'safe' });
     assert.equal((await post(benToken, 0.9)).data.isComing, false);
+});
+
+test('a helper with a locked phone arrives by staying close, also with a little less than the needed time between positions', async t => {
+    const [annToken, benToken] = [await server.signUp(nextPhone(), 'Ada'), await server.signUp(nextPhone(), 'Bill')];
+    const [ann, ben] = [await connect(t, annToken, 0), await connect(t, benToken, 0.8)];
+    const { alertId } = await ann.ask('send-sos', { type: 'medical', location: kmNorth(0) });
+    await ben.ask('respond-to-alert', { alertId });
+    ben.close();
+    const arrived = new Promise(resolve => ann.once('responder-arrived', resolve));
+    const answers = [];
+    for (let i = 0; i < 3; i++) {
+        answers.push((await post(benToken, 0.01)).data.isComing);
+        if (i < 2) await wait(700); // ARRIVED_AFTER_SECONDS is 1 here
+    }
+    assert.deepEqual(answers, [true, true, false]);
+    assert.equal((await arrived).status, 'arrived');
 });
 
 test('a wrong location or login is refused', async () => {

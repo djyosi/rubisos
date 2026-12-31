@@ -1,5 +1,5 @@
 // Runs the real app on a simulated iPhone: a helper accepts an SOS and opens another app. Does the caller still see
-// them come closer, and does it stop when the alert is over? Needs a Mac with Xcode, and the app built with
+// them come closer and arrive, and does it stop then? Needs a Mac with Xcode, and the app built with
 // npm run build:simulator. Pictures go to phone-app/pictures.
 const fs = require('node:fs');
 const http = require('node:http');
@@ -99,7 +99,7 @@ async function run() {
 
         const progress = [];
         caller.on('responder-progress', news => progress.push({ ...news, at: Date.now() }));
-        const { alertId } = await ask('send-sos', { type: 'medical', location: at(0) });
+        await ask('send-sos', { type: 'medical', location: at(0) });
         await until(() => sent.length > 0, 60, 'the app shares its location after accepting');
         picture('2-accepted');
 
@@ -120,12 +120,24 @@ async function run() {
         console.log('The caller saw:', progress.map(({ distance }) => distance).filter((d, i, all) => d !== all[i - 1]).join(', '));
         check(parseFloat(progress.at(-1)?.distance) < 0.8 || / m$/.test(progress.at(-1)?.distance), 'the caller sees the helper come closer');
 
-        await ask('cancel-alert', { alertId, reason: 'safe' });
-        await wait(25);
-        const count = sent.length;
+        const stoppedAt = Date.now();
         await wait(60);
-        check(sent.length === count, 'nothing is sent once the alert is over');
-        picture('4-alert-over');
+        const still = [stoppedAt, ...sent.filter(time => time > stoppedAt), Date.now()];
+        const longestSilence = Math.max(...still.slice(1).map((time, i) => time - still[i])) / 1000;
+        console.log(`Standing still: ${still.length - 2} locations in a minute, longest gap ${longestSilence.toFixed(0)} s.`);
+        check(longestSilence < 25, 'locations keep coming while the phone does not move');
+
+        let arrived = null;
+        caller.on('responder-arrived', news => { arrived = news; });
+        simctl('location', 'booted', 'set', spot(0));
+        await until(() => arrived, 60, 'the helper arrives without a tap, with another app open');
+        await wait(15);
+        const count = sent.length;
+        await wait(40);
+        check(sent.length === count, 'nothing is sent after arriving');
+        simctl('launch', 'booted', APP_ID);
+        await wait(5);
+        picture('4-arrived');
     } finally {
         caller.close();
         proxy.close();

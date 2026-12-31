@@ -10,6 +10,11 @@ final class JourneySharing: NSObject, CLLocationManagerDelegate {
     private static let longestJourney: TimeInterval = 2 * 60 * 60
 
     private let manager = CLLocationManager()
+    /// iOS reports nothing new for a phone that lies still. Then this one asks, or nobody would know that the
+    /// helper stays with the caller, which is how the server sees that they have arrived.
+    private let asker = CLLocationManager()
+    private var timer: Timer?
+    private var locatedAt = Date.distantPast
     private var destination: URLRequest?
     private var session: AnyObject? // CLBackgroundActivitySession: without it recent iOS versions stop us after minutes
     private var endsAt = Date.distantPast
@@ -24,6 +29,8 @@ final class JourneySharing: NSObject, CLLocationManagerDelegate {
         manager.activityType = .otherNavigation
         manager.pausesLocationUpdatesAutomatically = false
         manager.showsBackgroundLocationIndicator = true
+        asker.delegate = self
+        asker.desiredAccuracy = kCLLocationAccuracyBest
     }
 
     /// Must be called with the app on the screen: iOS does not let it start in the background.
@@ -42,10 +49,22 @@ final class JourneySharing: NSObject, CLLocationManagerDelegate {
             session = CLBackgroundActivitySession()
         }
         manager.startUpdatingLocation()
+        asker.allowsBackgroundLocationUpdates = true
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: Self.interval / 2, repeats: true) { [weak self] _ in self?.askWhenStill() }
+    }
+
+    private func askWhenStill() {
+        if Date() > endsAt { return stop() }
+        if Date().timeIntervalSince(locatedAt) >= Self.interval / 2 { asker.requestLocation() }
     }
 
     func stop() {
+        timer?.invalidate()
+        timer = nil
         manager.stopUpdatingLocation()
+        asker.stopUpdatingLocation()
+        asker.allowsBackgroundLocationUpdates = false
         manager.allowsBackgroundLocationUpdates = false
         if #available(iOS 17.0, *) { (session as? CLBackgroundActivitySession)?.invalidate() }
         session = nil
@@ -56,8 +75,9 @@ final class JourneySharing: NSObject, CLLocationManagerDelegate {
         guard destination != nil else { return }
         if Date() > endsAt { return stop() }
         guard let location = locations.last, location.horizontalAccuracy >= 0,
-              -location.timestamp.timeIntervalSinceNow < Self.interval, // the first can be an old one
-              !isSending, Date().timeIntervalSince(sentAt) >= Self.interval else { return }
+              -location.timestamp.timeIntervalSinceNow < Self.interval else { return } // the first can be an old one
+        locatedAt = Date()
+        guard !isSending, Date().timeIntervalSince(sentAt) >= Self.interval else { return }
         send(location)
     }
 
