@@ -34,6 +34,12 @@ class GeoService {
         };
     }
 
+    // In metres when it is close by
+    static formatDistance(km) {
+        if (km >= 0.995) return `${km.toFixed(1)} km`;
+        return `${Math.max(10, Math.round(km * 100) * 10)} m`;
+    }
+
     static formatDuration(minutes) {
         if (minutes < 60) {
             return `${minutes} min`;
@@ -49,7 +55,7 @@ class GeoService {
             return { km: null, distance: 'Unknown', eta: { minutes: null, formatted: 'Unknown' } };
         }
         const km = this.calculateDistance(from.lat, from.lng, to.lat, to.lng);
-        return { km, distance: `${km.toFixed(1)} km`, eta: this.calculateETA(km) };
+        return { km, distance: this.formatDistance(km), eta: this.calculateETA(km) };
     }
 
     // Generate navigation URLs

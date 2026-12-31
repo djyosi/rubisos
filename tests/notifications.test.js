@@ -254,7 +254,7 @@ test('the sender learns who has arrived, with a number to call, even with the ap
     await callLink.waitFor(); // can be called while still on the way
 
     await helper.click('#markArrivedBtn');
-    await helper.locator('#toast', { hasText: 'Marked as arrived' }).waitFor();
+    await helper.locator('#toast', { hasText: 'You have arrived' }).waitFor();
     const arrival = pushesTo(endpoint).at(-1);
     assert.match(arrival.title, /Oz has arrived/);
     assert.ok(arrival.body.includes(helperPhone), arrival.body);
@@ -344,7 +344,7 @@ test('withdrawing by mistake is caught, and is not possible after arriving', asy
     await helper.click('#withdrawBtn');
     await sender.locator('#respondersList', { hasText: 'Abe' }).waitFor();
     await helper.click('#markArrivedBtn');
-    await helper.locator('#toast', { hasText: 'Marked as arrived' }).waitFor();
+    await helper.locator('#toast', { hasText: 'You have arrived' }).waitFor();
     const result = await helper.evaluate(() => request('withdraw-response', { alertId: respondingAlertId }));
     assert.equal(result.success, false);
     await helper.evaluate(() => navigateTo('live-alerts'));

@@ -125,6 +125,11 @@ See [ROADMAP.md](ROADMAP.md) for what is planned next.
    are told that enough people are helping. The caller can still ask for more help, and if
    everyone drops out, people are asked again.
 
+A helper is **nearby** within 300 m of the caller, and has **arrived** when their location says so: after
+they stay within 30 m for 10 seconds, or when they tap "I've Arrived" within 50 m (up to 100 m with weak GPS).
+A tap further away shows as "says they have arrived, not confirmed", until their location or the caller
+confirms it. The distances are in `server/services/arrival.js`.
+
 An alert ends when the caller says they are safe or that it was a false alarm, or when a helper
 who has arrived ends it (the caller can reopen it). It never ends by itself: after an hour the
 caller is asked whether they still need help, and after 5 minutes without an answer the helpers

@@ -6,6 +6,10 @@ const { startServer, loginThroughUI } = require('./helpers');
 
 const TEL_AVIV = { latitude: 32.08, longitude: 34.78 };
 const NEARBY = { latitude: 32.09, longitude: 34.78 }; // ~1.1 km north
+async function getThere(helper) {
+    await helper.context().setGeolocation(TEL_AVIV);
+    await helper.waitForFunction(lat => currentLocation.lat === lat, TEL_AVIV.latitude);
+}
 
 let server, browser;
 let contexts = [];
@@ -180,6 +184,7 @@ test('another alert being cancelled does not close your navigation', async () =>
     await second.click('#cancelAlertBtn');
     await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
     assert.equal(await helper.locator('#navigationModal.active').count(), 1);
+    await getThere(helper);
     await helper.click('#markArrivedBtn');
     await first.locator('#arrivedModal.active', { hasText: 'Helper has arrived' }).waitFor();
 });
@@ -249,6 +254,8 @@ test('a helper who has arrived is not shown as having declined', async () => {
     const card = helper.locator('#liveAlertsList .stat-card', { hasText: 'Olga' });
     await card.click();
     await helper.click('#acceptAlertBtn'); // changed their mind
+    await helper.locator('#navigationModal.active').waitFor();
+    await getThere(helper);
     await helper.click('#markArrivedBtn');
     await sender.locator('#arrivedModal.active', { hasText: 'Pete has arrived' }).waitFor();
     await helper.evaluate(() => navigateTo('live-alerts'));

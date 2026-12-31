@@ -136,6 +136,8 @@ test('the center sees by name who was alerted, who saw it and who cannot help, a
     const after = await desk.until('details', d => d.asked.length === 3 && names(d).Eve === 'withdrew' && d);
     assert.deepEqual(names(after), { Eve: 'withdrew', Bob: 'seen', Cleo: 'declined' });
     assert.equal(after.responders[0].name, 'Dov');
+    // Their exact distance is only for the ones who are helping
+    assert.deepEqual([after.responders[0].distance, after.asked[0].distance], ['10 m', 'Less than 1 km away']);
     for (const { phone } of [bob, cleo, eve]) assert.equal(JSON.stringify(after).includes(phone), false);
 
     const { id } = after.asked.find(p => p.name === 'Bob');
