@@ -1,6 +1,8 @@
 // What operators of the emergency center can do about an alert, and the statistics.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const path = require('node:path');
 const { io } = require('socket.io-client');
 const { chromium } = require('playwright');
 const { startServer } = require('./helpers');
@@ -18,7 +20,10 @@ const north = ({ lat, lng }, km) => ({ lat: lat + km / 111.2, lng });
 
 before(async () => {
     [server, browser] = await Promise.all([
-        startServer({ OPERATOR_PHONES: SHIFT.join(), CENTER_PASSWORD: PASSWORD }), chromium.launch()
+        startServer({
+            OPERATOR_PHONES: SHIFT.join(), CENTER_PASSWORD: PASSWORD,
+            NODE_OPTIONS: `--require ${path.join(__dirname, 'fake-push.js')}`
+        }), chromium.launch()
     ]);
 });
 after(async () => { await browser?.close(); server?.stop(); });
@@ -166,6 +171,23 @@ test('helpers at a dangerous alert are still told to be careful when the center 
     const over = await until(() => helper.last('alert-over'));
     assert.match(over.message, /If something feels wrong/);
     assert.equal(over.senderPhone, sender.phone);
+});
+
+test('the message that the center ended an alert makes no sound where a noise is dangerous', async t => {
+    const desk = await operate(t);
+    for (const type of ['medical', 'violence']) {
+        const here = nextPlace();
+        const sender = await connect(t, 'Hugo', here);
+        const endpoint = `https://web.push.apple.com/center-${type}`;
+        const keys = {
+            p256dh: crypto.createECDH('prime256v1').generateKeys('base64url'), auth: crypto.randomBytes(16).toString('base64url')
+        };
+        await server.request('POST', '/api/users/push-subscription', { token: sender.token, body: { subscription: { endpoint, keys } } });
+        const alertId = await sos(sender, here, { type });
+        await desk.act('end-alert', { alertId, why: 'safe' });
+        const line = await until(() => server.log().split('\n').find(l => l.startsWith(`PUSH ${endpoint}`) && l.includes('ended your alert')));
+        assert.equal(JSON.parse(line.slice(line.indexOf('{'))).isSilent, type === 'violence');
+    }
 });
 
 test('every action is recorded, needs an open login, and the phone app cannot do it', async t => {

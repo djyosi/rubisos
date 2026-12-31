@@ -3,7 +3,6 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const GeoService = require('./services/geolocation');
-const push = require('./services/push');
 const { describeStatistics, isTimeZone, PERIODS } = require('./center-statistics');
 const { createSessions, readToken, isValidPhone } = require('./services/auth');
 
@@ -38,7 +37,7 @@ const isSameText = (a, b) => {
 };
 
 function createCenter({
-    app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, cleanText
+    app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, pushToCaller, cleanText
 }) {
     const operators = (process.env.OPERATOR_PHONES || '').split(',')
         .map(phone => phone.replace(/[^\d+]/g, '')).filter(isValidPhone);
@@ -250,8 +249,8 @@ function createCenter({
             endAlert(alert, { reason: 'team', why, by: nameOperator(operator), text: clean });
             record(operator, 'ended the alert', describeSubject(alert));
             updateSender(alert);
-            push.pushTo(users.get(alert.senderPhone), {
-                title: `✅ ${TEAM} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.', alertId: alert.alertId
+            pushToCaller(alert, {
+                title: `✅ ${TEAM} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.'
             });
             return {};
         }

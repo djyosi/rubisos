@@ -803,7 +803,7 @@ app.use('/api/alerts', account.alerts);
 
 createCenter({
     app, io, auth, users: inMemoryUsers, alerts: inMemoryAlerts, sessions: centerSessions, log: centerLog,
-    endAlert, askForMore, updateSender, cleanText
+    endAlert, askForMore, updateSender, pushToCaller, cleanText
 });
 
 // ============ SOCKET.IO ============
