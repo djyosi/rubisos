@@ -28,8 +28,11 @@ const picture = name => {
     } catch { console.log(`No picture of ${name}`); }
 };
 
+// Also a note on the GitHub run, which can be read before the log is there
+const report = text => console.log(process.env.CI ? `::notice::${text}` : text);
+
 function check(isRight, text) {
-    console.log(`${isRight ? 'ok' : 'FAILED'} - ${text}`);
+    report(`${isRight ? 'ok' : 'FAILED'} - ${text}`);
     if (!isRight) process.exitCode = 1;
 }
 
@@ -134,17 +137,17 @@ async function run() {
         const times = [hiddenAt, ...sent.filter(time => time > hiddenAt), Date.now()];
         const longestGap = Math.max(...times.slice(1).map((time, i) => time - times[i])) / 1000;
         const beatsSince = beats.filter(time => time > hiddenAt).length;
-        console.log(`${times.length - 2} locations in ${BACKGROUND_MINUTES} minutes in the background, longest gap ${longestGap.toFixed(0)} s.`);
+        report(`${times.length - 2} locations in ${BACKGROUND_MINUTES} minutes in the background, longest gap ${longestGap.toFixed(0)} s.`);
         console.log(`The page itself ran ${beatsSince} of ${BACKGROUND_MINUTES * 12} times.`);
         check(longestGap < 45, 'locations keep coming with another app open');
-        console.log('The caller saw:', progress.map(({ distance }) => distance).filter((d, i, all) => d !== all[i - 1]).join(', '));
+        report(`The caller saw: ${progress.map(({ distance }) => distance).filter((d, i, all) => d !== all[i - 1]).join(', ')}`);
         check(parseFloat(progress.at(-1)?.distance) < 0.8 || / m$/.test(progress.at(-1)?.distance), 'the caller sees the helper come closer');
 
         const stoppedAt = Date.now();
         await wait(60);
         const still = [stoppedAt, ...sent.filter(time => time > stoppedAt), Date.now()];
         const longestSilence = Math.max(...still.slice(1).map((time, i) => time - still[i])) / 1000;
-        console.log(`Standing still: ${still.length - 2} locations in a minute, longest gap ${longestSilence.toFixed(0)} s.`);
+        report(`Standing still: ${still.length - 2} locations in a minute, longest gap ${longestSilence.toFixed(0)} s.`);
         check(longestSilence < 25, 'locations keep coming while the phone does not move');
 
         let arrived = null;

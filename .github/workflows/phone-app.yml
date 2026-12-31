@@ -28,6 +28,9 @@ jobs:
           xcrun simctl boot "$id" && xcrun simctl bootstatus "$id"
       - name: Share the location with another app open
         run: node phone-app/simulator-test.js phone-app/build/Build/Products/Debug-iphonesimulator/App.app
+      - name: Stop the simulated iPhone
+        if: always()
+        run: xcrun simctl shutdown all
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pictures, path: phone-app/pictures }
