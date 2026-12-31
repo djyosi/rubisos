@@ -111,7 +111,7 @@ async function run() {
     fs.mkdirSync(pictures, { recursive: true });
     // A simulated iPhone keeps the whole computer busy for minutes after it starts
     for (let i = 0; i < 9 && os.loadavg()[0] > os.cpus().length * 1.5; i++) await wait(10);
-    console.log(`Load ${os.loadavg()[0].toFixed(1)} on ${os.cpus().length} processors`);
+    console.log(`Load ${os.loadavg()[0].toFixed(1)} on ${os.cpus().length} processors, ${Math.round(os.totalmem() / 1e9)} GB`);
     const server = await startServer();
     const [callerPhone, helperPhone] = ['+447700900101', '+447700900102'];
     const callerToken = await server.signUp(callerPhone, 'Ann');
