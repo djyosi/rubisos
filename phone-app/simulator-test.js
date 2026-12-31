@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { io } = require('socket.io-client');
@@ -78,6 +79,9 @@ async function until(isTrue, seconds, text) {
 
 async function run() {
     fs.mkdirSync(pictures, { recursive: true });
+    // A simulated iPhone keeps the whole computer busy for minutes after it starts
+    for (let i = 0; i < 24 && os.loadavg()[0] > os.cpus().length * 1.5; i++) await wait(10);
+    console.log(`Load ${os.loadavg()[0].toFixed(1)} on ${os.cpus().length} processors`);
     const server = await startServer();
     const [callerPhone, helperPhone] = ['+447700900101', '+447700900102'];
     const callerToken = await server.signUp(callerPhone, 'Ann');
@@ -85,7 +89,7 @@ async function run() {
     const { data: { user } } = await server.request('POST', '/api/auth/resume', { token });
     const proxy = await startProxy(server, { token, user });
     const caller = io(server.url, { auth: { token: callerToken } });
-    const ask = (event, data) => caller.timeout(5000).emitWithAck(event, data);
+    const ask = (event, data) => caller.timeout(30000).emitWithAck(event, data);
 
     try {
         await ask('register', { location: at(0) });
@@ -93,14 +97,14 @@ async function run() {
         simctl('privacy', 'booted', 'grant', 'location', APP_ID);
         simctl('location', 'booted', 'set', spot(2.8));
         simctl('launch', 'booted', APP_ID);
-        await until(() => beats.length > 1, 120, 'the app opens the page');
+        await until(() => beats.length > 1, 240, 'the app opens the page');
         await wait(8);
         picture('1-home');
 
         const progress = [];
         caller.on('responder-progress', news => progress.push({ ...news, at: Date.now() }));
         await ask('send-sos', { type: 'medical', location: at(0) });
-        await until(() => sent.length > 0, 60, 'the app shares its location after accepting');
+        await until(() => sent.length > 0, 120, 'the app shares its location after accepting');
         picture('2-accepted');
 
         simctl('launch', 'booted', 'com.apple.Preferences');
