@@ -280,6 +280,6 @@ test('people are told about the center before they register', async t => {
     const page = await browser.newPage();
     t.after(() => page.close());
     await page.goto(server.url);
-    assert.match(await page.textContent('#registerForm'), /rubiSOS team can see your alerts/);
+    assert.match(await page.textContent('#registerForm'), /HelpHood team can see your alerts/);
     assert.match(await page.textContent('#registerForm'), /call the emergency services/i);
 });

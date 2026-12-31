@@ -1,4 +1,4 @@
-# 🆘 rubiSOS - Production Deployment
+# 🆘 HelpHood - Production Deployment
 
 ## 📋 What's Been Built
 
@@ -99,7 +99,7 @@ git push heroku main
 ## 💬 WhatsApp login
 
 The person taps **Open WhatsApp** and sends us the message that is ready there. We answer with a code,
-which they type in rubiSOS. The code goes only to the phone number that is logging in, so tricking
+which they type in the app. The code goes only to the phone number that is logging in, so tricking
 someone into sending the message does not log anyone else in. As with any login code, people must not
 pass it on; the message warns them.
 
@@ -108,7 +108,7 @@ Meta delivers them only with a payment method on file.
 
 | Setting | What it is | Where it comes from |
 |---|---|---|
-| `WHATSAPP_NUMBER` | rubiSOS's WhatsApp number, with country code | The number added at Meta |
+| `WHATSAPP_NUMBER` | The app's WhatsApp number, with country code | The number added at Meta |
 | `WHATSAPP_PHONE_ID` | Meta's ID of that number ("Phone number ID") | Meta app: WhatsApp, API setup |
 | `WHATSAPP_TOKEN` | Permanent access token | Meta Business settings: System users |
 | `WHATSAPP_APP_SECRET` | Proves that messages really come from Meta | Meta app: App settings, Basic |

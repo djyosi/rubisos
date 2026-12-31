@@ -257,7 +257,7 @@ function drawLists() {
     const online = overview.helpers.filter(h => h.isOnline).length;
     const alone = overview.alerts.filter(a => a.situation === 'nobody').length;
     $('counts').textContent = `${overview.alerts.length} active, ${alone} without help, ${online} helpers with the app open`;
-    document.title = `${alone ? `(${alone}) ` : ''}rubiSOS Emergency Center`;
+    document.title = `${alone ? `(${alone}) ` : ''}${APP_NAME} Emergency Center`;
 }
 
 function describeHandler({ phone, name, isHere }) {

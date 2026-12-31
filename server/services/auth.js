@@ -1,5 +1,6 @@
 // services/auth.js - Phone verification codes and login sessions
 const crypto = require('crypto');
+const APP_NAME = require('../../client/app-name');
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -89,7 +90,7 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
     // Texts a new code. Resolves with false when too many were requested.
     async function requestCode(phone, ip) {
         if (!allowRequest(phone, ip)) return false;
-        await sendSMS(phone, `Your rubiSOS code is ${createCode(phone)}. Never share it with anyone.`);
+        await sendSMS(phone, `Your ${APP_NAME} code is ${createCode(phone)}. Never share it with anyone.`);
         return true;
     }
 
@@ -113,9 +114,9 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         const entry = waiting.get(reference);
         waiting.delete(reference); // the same message may be delivered to us twice
         try {
-            await send(phone, `Your rubiSOS code is ${createCode(phone)}. Type it in the rubiSOS app within 5 minutes.\n\n`
+            await send(phone, `Your ${APP_NAME} code is ${createCode(phone)}. Type it in the ${APP_NAME} app within 5 minutes.\n\n`
                 + '⚠️ Did someone else ask you to send this message? Then do not give them this code: '
-                + 'they could log in as you. rubiSOS will never ask you for it.');
+                + `they could log in as you. ${APP_NAME} will never ask you for it.`);
         } catch (error) {
             waiting.set(reference, entry); // sending the message again may work
             throw error;

@@ -5,11 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#1a1a1a">
-    <title>rubiSOS - Emergency Response</title>
+    <title>{{APP_NAME}} - Emergency Response</title>
     <script src="/socket.io/socket.io.min.js"></script>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/icons/icon-180.png">
-    <meta name="apple-mobile-web-app-title" content="rubiSOS">
+    <meta name="apple-mobile-web-app-title" content="{{APP_NAME}}">
+    <script src="app-name.js"></script>
     <script src="alert-types.js"></script>
     <script src="live-alerts.js"></script>
     <script src="attention.js"></script>
@@ -573,7 +574,7 @@
     <nav class="side-menu" id="sideMenu">
         <div class="menu-header">
             <div class="logo-small">🆘</div>
-            <h3>rubiSOS</h3>
+            <h3>{{APP_NAME}}</h3>
             <p id="menuUserName">Guest</p>
         </div>
         
@@ -627,13 +628,13 @@
     <div class="screen active" id="screen-login">
         <div class="header">
             <div class="logo">🆘</div>
-            <h1 class="app-title">rubiSOS</h1>
+            <h1 class="app-title">{{APP_NAME}}</h1>
             <p class="tagline">Emergency response network</p>
         </div>
 
         <p id="homeScreenHint" class="stat-card" style="display: none; margin-bottom: 20px; text-align: left; line-height: 1.5;">
             📲 <strong>On an iPhone, do this first:</strong> tap Share, then <strong>Add to Home Screen</strong>.
-            Open rubiSOS from its new icon and log in there. Then you log in only once, and alerts can reach you.
+            Open {{APP_NAME}} from its new icon and log in there. Then you log in only once, and alerts can reach you.
         </p>
         <form id="loginForm">
             <div class="form-group">
@@ -737,7 +738,7 @@
             <p style="font-size: 14px; color: #aaa; margin-bottom: 16px;">
                 When you send an SOS, people nearby see your name and where you are. Those who come to help
                 also see your phone number, and can follow your location until the alert ends.
-                The rubiSOS team can see your alerts and your last known location, so that they can help.
+                The {{APP_NAME}} team can see your alerts and your last known location, so that they can help.
                 They may not be watching, so in an emergency always call the emergency services too.
             </p>
 
@@ -1940,7 +1941,7 @@
         }
 
         const showNotSent = (problem) => showPendingSOS('🔴 YOUR SOS IS NOT SENT YET',
-            `${problem} We keep trying while rubiSOS is open. Don't wait: call ${emergencyNumber(currentUser?.phone)} now.`);
+            `${problem} We keep trying while {{APP_NAME}} is open. Don't wait: call ${emergencyNumber(currentUser?.phone)} now.`);
 
         const isTooOld = (sos) => Date.now() - sos.lastTriedAt > ASK_AGAIN_AFTER;
 
@@ -1995,13 +1996,13 @@
             if (!navigator.onLine) return 'There is no internet connection.';
             if (!socket.connected) {
                 if (!socket.active) socket.connect();
-                return 'There is no connection to rubiSOS.';
+                return 'There is no connection to {{APP_NAME}}.';
             }
 
             await findFreshLocation();
             if (!currentLocation) {
                 return isLocationBlocked
-                    ? "We don't know where you are. Turn on location for rubiSOS in your phone's settings."
+                    ? "We don't know where you are. Turn on location for {{APP_NAME}} in your phone's settings."
                     : "We don't know where you are. Turn on location, or go near a window.";
             }
 
@@ -2020,7 +2021,7 @@
             if (!result) {
                 // After a change of network a connection can look alive without working
                 if (failedTries % 2 === 1) socket.disconnect().connect();
-                return 'rubiSOS does not answer.';
+                return '{{APP_NAME}} does not answer.';
             }
             if (!result.success) return `${result.error}.`;
 

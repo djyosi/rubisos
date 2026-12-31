@@ -154,5 +154,5 @@ async function handleRing() {
     const result = await request('ring-caller', { alertId: respondingAlertId });
     if (!result?.success) showToast(result ? result.error : 'No answer. Please try again.', 'error');
     else if (result.isOpen) showToast('Their phone is ringing. Listen for it.', 'success', 6000);
-    else showToast('rubiSOS is closed on their phone, so it only gets a notification.', 'error', 6000);
+    else showToast(`${APP_NAME} is closed on their phone, so it only gets a notification.`, 'error', 6000);
 }

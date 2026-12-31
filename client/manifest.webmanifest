@@ -1,6 +1,6 @@
 {
-  "name": "rubiSOS",
-  "short_name": "rubiSOS",
+  "name": "{{APP_NAME}}",
+  "short_name": "{{APP_NAME}}",
   "description": "Emergency response network",
   "start_url": "/",
   "display": "standalone",

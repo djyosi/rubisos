@@ -3,6 +3,8 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const GeoService = require('./services/geolocation');
+const APP_NAME = require('../client/app-name');
+const { serveNamed } = require('./services/pages');
 const { describeStatistics, isTimeZone, PERIODS } = require('./center-statistics');
 const { createSessions, readToken, isValidPhone } = require('./services/auth');
 
@@ -17,7 +19,7 @@ const UPDATE_EVERY = 1000;
 const ASK_DISTANCES = [3, 10, 25]; // km
 const ASK_AGAIN_AFTER = 30 * 1000; // every time, helpers' phones ring
 const END_REASONS = ['safe', 'emergency-services', 'false-alarm', 'other'];
-const TEAM = 'The rubiSOS team';
+const TEAM = `The ${APP_NAME} team`;
 const REPEAT_EVERY = 10000; // even without news, so that the screen can tell it is still live
 
 // The most urgent first
@@ -143,7 +145,7 @@ function createCenter({
         next();
     });
     app.use('/center/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/dist')));
-    app.use('/center', express.static(path.join(__dirname, '../center')));
+    app.use('/center', serveNamed(path.join(__dirname, '../center')), express.static(path.join(__dirname, '../center')));
 
     app.post('/api/center/login', (req, res) => {
         if (!isOpen) {
@@ -250,7 +252,7 @@ function createCenter({
             record(operator, 'ended the alert', describeSubject(alert));
             updateSender(alert);
             pushToCaller(alert, {
-                title: `✅ ${TEAM} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.'
+                title: `✅ ${TEAM} ended your alert`, body: `Still need help? Open ${APP_NAME} to tell everyone.`
             });
             return {};
         }

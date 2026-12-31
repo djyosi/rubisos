@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const axios = require('axios');
 const express = require('express');
+const APP_NAME = require('../../client/app-name');
 const { isValidPhone } = require('./auth');
 
 const API_URL = process.env.WHATSAPP_API_URL || 'https://graph.facebook.com/v27.0';
@@ -40,7 +41,7 @@ function createWhatsApp(env = process.env) {
 
     // What the login screen needs to open WhatsApp with the message ready to send
     function describeRequest(reference) {
-        const text = `Please send me my rubiSOS login code. Request RS-${reference}`;
+        const text = `Please send me my ${APP_NAME} login code. Request RS-${reference}`;
         return { number: ourNumber, url: `https://wa.me/${digits(ourNumber)}?text=${encodeURIComponent(text)}` };
     }
 

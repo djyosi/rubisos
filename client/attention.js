@@ -179,13 +179,13 @@ function updateNotificationCard() {
 
     if (pushSupported()) {
         if (Notification.permission === 'denied') {
-            message = 'Notifications are blocked, so you will miss alerts while the app is closed. Allow them for rubiSOS in your settings.';
+            message = `Notifications are blocked, so you will miss alerts while the app is closed. Allow them for ${APP_NAME} in your settings.`;
         } else if (Notification.permission === 'default') {
             message = 'Get alerts even when the app is closed or your phone is locked.';
             canAsk = true;
         }
     } else if (isIphone && !navigator.standalone) {
-        message = 'To get alerts when your iPhone is locked: tap Share, then Add to Home Screen. Open rubiSOS from there and log in.';
+        message = `To get alerts when your iPhone is locked: tap Share, then Add to Home Screen. Open ${APP_NAME} from there and log in.`;
     } else {
         message = 'This browser cannot show notifications. Keep the app open to receive alerts.';
     }
