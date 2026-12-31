@@ -631,6 +631,10 @@
             <p class="tagline">Emergency response network</p>
         </div>
 
+        <p id="homeScreenHint" class="stat-card" style="display: none; margin-bottom: 20px; text-align: left; line-height: 1.5;">
+            📲 <strong>On an iPhone, do this first:</strong> tap Share, then <strong>Add to Home Screen</strong>.
+            Open rubiSOS from its new icon and log in there. Then you log in only once, and alerts can reach you.
+        </p>
         <form id="loginForm">
             <div class="form-group">
                 <label>Phone Number</label>
@@ -1191,11 +1195,9 @@
                     trySOS();
                 }
             } else {
-                // Clear any stale data
                 localStorage.removeItem('rubisos_user');
-                localStorage.removeItem('rubisos_token');
                 showScreen('screen-login');
-                resumeLogin();
+                resumeCodeStep();
                 const expired = sessionStorage.getItem('rubisos_expired');
                 sessionStorage.removeItem('rubisos_expired');
                 if (expired === 'sos') {
@@ -1205,11 +1207,16 @@
                 }
             }
 
+            // Safari and the icon on the Home Screen each have their own login.
+            const isIPhoneBrowser = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+            document.getElementById('homeScreenHint').style.display = isIPhoneBrowser ? 'block' : 'none';
+
             if (localCode) {
                 document.getElementById('phoneHint').textContent = 'From another country? Start with + and the country code.';
                 document.getElementById('loginPhone').placeholder = localCode === '+44' ? '07700 900123' : '050 123 4567';
             }
             setupEventListeners();
+            restoreLogin();
             getCurrentLocation(!currentUser || Boolean(pendingSOS)); // its message must not hide a more important one
         }
 
@@ -1651,7 +1658,7 @@
         }
 
         // Back from WhatsApp, on a page that was loaded again
-        function resumeLogin() {
+        function resumeCodeStep() {
             const pending = JSON.parse(localStorage.getItem(PENDING_LOGIN) || 'null');
             if (pending && Date.now() - pending.at < 10 * 60 * 1000) showCodeStep(pending);
             else localStorage.removeItem(PENDING_LOGIN);
@@ -1676,18 +1683,38 @@
                     return;
                 }
                 localStorage.setItem('rubisos_token', data.token);
+                localStorage.removeItem(LOGGED_OUT);
                 showPhoneStep();
 
                 if (data.user) {
                     enterApp(data.user);
                 } else {
-                    document.getElementById('regPhone').value = phone;
-                    showScreen('screen-register');
+                    showRegistration(phone);
                 }
             } catch (error) {
                 console.error('Login failed:', error);
                 showToast('Network error. Please try again.', 'error');
             }
+        }
+
+        // The server keeps the login too, because the phone may clear what this page has stored
+        const LOGGED_OUT = 'rubisos_logged_out';
+        async function restoreLogin() {
+            if (localStorage.getItem(LOGGED_OUT)) return;
+            try {
+                const { success, token, phone, user } = await api('/api/auth/resume', { method: 'POST' });
+                if (!success || currentUser) return;
+                localStorage.setItem('rubisos_token', token);
+                if (user) enterApp(user);
+                else showRegistration(phone);
+            } catch (error) {
+                console.error('Could not reach the server for the login:', error); // the next time will do
+            }
+        }
+
+        function showRegistration(phone) {
+            document.getElementById('regPhone').value = phone;
+            showScreen('screen-register');
         }
 
         function enterApp(user) {
@@ -2534,8 +2561,10 @@
         }
 
         async function logout() {
+            localStorage.setItem(LOGGED_OUT, '1'); // in case the server does not hear about it
             try {
                 await api('/api/auth/logout', { method: 'POST' });
+                localStorage.removeItem(LOGGED_OUT);
             } catch (error) {
                 console.error('Could not end the session on the server:', error);
             }

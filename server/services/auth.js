@@ -4,7 +4,8 @@ const crypto = require('crypto');
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const CODE_LIFETIME = 5 * MINUTE;
-const SESSION_LIFETIME = 30 * 24 * HOUR;
+const DAY = 24 * HOUR;
+const SESSION_LIFETIME = 365 * DAY; // without use: an emergency app may not be opened for months
 const REQUEST_LIFETIME = 10 * MINUTE; // time to send us the WhatsApp message
 const MAX_GUESSES = 5;
 const MAX_CODES_PER_PHONE = 5; // per hour
@@ -17,7 +18,8 @@ const PHONE_FORMAT = /^\+[1-9][0-9]{7,14}$/;
 const isValidPhone = (phone) => typeof phone === 'string' && PHONE_FORMAT.test(phone);
 
 // Logins, kept in a Map: hash of the token -> { id, phone, expiresAt }
-function createSessions(store, { lifetime, now = Date.now }) {
+// renews: every use makes the login last its whole lifetime again
+function createSessions(store, { lifetime, renews = false, now = Date.now }) {
     function start(phone) {
         const token = crypto.randomBytes(32).toString('hex');
         const id = hash(token); // only the hash is kept, so stored sessions cannot be replayed
@@ -28,7 +30,10 @@ function createSessions(store, { lifetime, now = Date.now }) {
     function get(token) {
         if (typeof token !== 'string' || !token) return null;
         const session = store.get(hash(token));
-        return session && session.expiresAt >= now() ? session : null;
+        if (!session || session.expiresAt < now()) return null;
+        // Once a day is enough, as every change is saved to the database
+        if (renews && now() + lifetime - session.expiresAt > DAY) session.expiresAt = now() + lifetime;
+        return session;
     }
 
     const end = (session) => store.delete(session.id);
@@ -37,13 +42,21 @@ function createSessions(store, { lifetime, now = Date.now }) {
     return { start, get, end, removeExpired };
 }
 
+// The phone may clear what the app itself has stored (Safari does after a week without a visit), but not this
+// cookie from the server. It only serves to get the login back: every other request needs the token itself.
+const LOGIN_COOKIE = 'rubisos_login';
+const cookieOptions = (req) => ({ httpOnly: true, secure: req.secure, sameSite: 'strict', path: '/api/auth' });
+const saveLogin = (req, res, token) => res.cookie(LOGIN_COOKIE, token, { ...cookieOptions(req), maxAge: SESSION_LIFETIME });
+const forgetLogin = (req, res) => res.clearCookie(LOGIN_COOKIE, cookieOptions(req));
+const readSavedLogin = (req) => (req.get('Cookie') || '').match(/(?:^|; )rubisos_login=([0-9a-f]+)/)?.[1];
+
 const readToken = (req) => (req.get('Authorization') || '').match(/^Bearer (.+)$/)?.[1];
 
 function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = new Map() }) {
     const codes = new Map();    // phone -> { code, expiresAt, guessesLeft }
     const waiting = new Map();  // reference -> { phone, expiresAt }: logins waiting for a WhatsApp message
     const requests = new Map(); // 'phone:...' or 'ip:...' -> times of recent code requests
-    const logins = createSessions(sessions, { lifetime: SESSION_LIFETIME, now });
+    const logins = createSessions(sessions, { lifetime: SESSION_LIFETIME, renews: true, now });
 
     function removeExpired() {
         codes.forEach((entry, phone) => { if (entry.expiresAt < now()) codes.delete(phone); });
@@ -147,4 +160,4 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
     return { requestCode, expectMessage, findWaiting, answerMessage, checkCode, verifyCode, getSession: logins.get, endSession: logins.end, requireAuth, requireOwnPhone };
 }
 
-module.exports = { createAuth, createSessions, readToken, isValidPhone };
+module.exports = { createAuth, createSessions, readToken, isValidPhone, saveLogin, forgetLogin, readSavedLogin };

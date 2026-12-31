@@ -11,7 +11,7 @@ const ALERT_TYPES = require('../client/alert-types');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const { findAddress } = require('./services/geocoding');
-const { createAuth, isValidPhone } = require('./services/auth');
+const { createAuth, isValidPhone, readToken, saveLogin, forgetLogin, readSavedLogin } = require('./services/auth');
 const { createWhatsApp, createReference, mayBeSamePhone } = require('./services/whatsapp');
 
 // Routes
@@ -722,12 +722,29 @@ app.post('/api/auth/verify', (req, res) => {
         return res.status(401).json({ success: false, error: 'Wrong or expired code' });
     }
     const user = inMemoryUsers.get(phone);
+    console.log(`🔐 Logged in with a code: ${user ? user.id : 'a new phone'}`);
+    saveLogin(req, res, token);
     res.json({ success: true, token, user: user ? describeUser(user) : null });
+});
+
+// The app was opened: gives the login back if the phone has cleared it, and saves it for next time
+app.post('/api/auth/resume', (req, res) => {
+    const token = readToken(req) || readSavedLogin(req);
+    const session = auth.getSession(token);
+    if (!session) {
+        forgetLogin(req, res);
+        return res.status(401).json({ success: false, error: 'Please log in' });
+    }
+    const user = inMemoryUsers.get(session.phone);
+    if (!readToken(req)) console.log(`🔐 Login given back: ${user ? user.id : 'a new phone'}`);
+    saveLogin(req, res, token);
+    res.json({ success: true, token, phone: session.phone, user: user ? describeUser(user) : null });
 });
 
 app.post('/api/auth/logout', auth.requireAuth, (req, res) => {
     auth.endSession(req.session);
     push.removeSession(inMemoryUsers.get(req.session.phone), req.session.id);
+    forgetLogin(req, res);
     io.in(`session:${req.session.id}`).disconnectSockets(true);
     res.json({ success: true });
 });

@@ -1,7 +1,7 @@
 // Unit tests: login codes and sessions, with a controllable clock.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAuth } = require('../server/services/auth');
+const { createAuth, createSessions } = require('../server/services/auth');
 
 const PHONE = '+972500000001';
 const MINUTE = 60 * 1000;
@@ -61,12 +61,26 @@ test('one address gets at most twenty codes an hour', async () => {
     assert.equal(await auth.requestCode(PHONE, 'ip'), false);
 });
 
-test('a session ends after 30 days', async () => {
+test('a session is renewed by using it, and ends after a year without use', async () => {
     const { auth, clock, texts } = setup();
     await auth.requestCode(PHONE, 'ip');
     const token = auth.verifyCode(PHONE, texts[0]);
-    clock.now += 30 * DAY + 1;
+    for (let i = 0; i < 5; i++) {
+        clock.now += 300 * DAY;
+        assert.equal(auth.getSession(token)?.phone, PHONE);
+    }
+    clock.now += 366 * DAY;
     assert.equal(auth.getSession(token), null);
+});
+
+test("an operator's session is not renewed", () => {
+    const clock = { now: 1_000_000 };
+    const logins = createSessions(new Map(), { lifetime: DAY, now: () => clock.now });
+    const token = logins.start(PHONE);
+    clock.now += 0.9 * DAY;
+    assert.equal(logins.get(token).phone, PHONE);
+    clock.now += 0.2 * DAY;
+    assert.equal(logins.get(token), null);
 });
 
 test('a made-up or missing token is not a session', () => {
