@@ -56,9 +56,9 @@ function findAreas(alerts, users, now) {
     }).sort((a, b) => b.alerts - a.alerts || a.helpers - b.helpers).slice(0, MAX_AREAS);
 }
 
-// False alarms appear only in their own number. Times are in seconds.
+// Alerts from the test mode are left out. False alarms appear only in their own number. Times are in seconds.
 function describeStatistics({ alerts, users, days, zone, now = Date.now() }) {
-    const recent = Array.from(alerts.values()).filter(a => now - a.createdAt < days * DAY);
+    const recent = Array.from(alerts.values()).filter(a => !a.testers && now - a.createdAt < days * DAY);
     const real = recent.filter(a => !isFalseAlarm(a));
     const ended = real.filter(a => a.status !== 'active');
 

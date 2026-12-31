@@ -22,6 +22,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const createAccountRoutes = require('./routes/account');
 const createCenter = require('./center');
+const { createTestMode } = require('./center-test-mode');
 
 const app = express();
 const server = http.createServer(app);
@@ -49,6 +50,8 @@ const inMemoryAlerts = new Map();
 const activeSockets = new Map();
 const sessions = new Map();
 const settings = new Map(); // 'pushKeys' -> the key pair for push messages
+
+const testMode = createTestMode({ settings, users: inMemoryUsers });
 
 const centerSessions = new Map(); // logins of the emergency center's operators
 const centerLog = new Map(); // who logged in there, and who opened which alert
@@ -228,6 +231,7 @@ function alertHelpers(alert, wantedKm) {
         const reachable = user.isOnline || push.canPush(user);
         const alreadyAlerted = alert.recipients.some(r => r.phone === phone);
         if (phone === alert.senderPhone || alreadyAlerted || !reachable || !isAvailable(user)) return;
+        if (alert.testers && !alert.testers.includes(phone)) return;
         if (user.alertTypes && !user.alertTypes.includes(alert.type)) return;
 
         // Helpers whose location is unknown may be close, so they are included in the wider group
@@ -392,6 +396,7 @@ function describeOwnAlert(alert) {
         canAskMore: !needsHelpers(alert),
         helpersNotified: alert.recipients.length,
         isWidened: alert.radiusKm >= WIDE_KM,
+        isTest: Boolean(alert.testers),
         hasOldLocation: Boolean(alert.location.oldSince),
         isQuiet: Boolean(ALERT_TYPES[alert.type].isQuiet),
         description: alert.description
@@ -539,6 +544,7 @@ function canSeeAlert(alert, user) {
     if (!user) return false;
     const involved = [...alert.recipients, ...alert.responders].some(p => p.phone === user.phone);
     if (alert.senderPhone === user.phone || involved) return true;
+    if (alert.testers && !alert.testers.includes(user.phone)) return false;
     const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
     return km !== null && km <= alert.radiusKm;
 }
@@ -829,7 +835,7 @@ app.use('/api/alerts', account.alerts);
 
 createCenter({
     app, io, auth, users: inMemoryUsers, alerts: inMemoryAlerts, sessions: centerSessions, log: centerLog,
-    endAlert, askForMore, updateSender, pushToCaller, cleanText
+    endAlert, askForMore, updateSender, pushToCaller, cleanText, testMode
 });
 
 // ============ SOCKET.IO ============
@@ -973,6 +979,7 @@ io.on('connection', (socket) => {
                 responders: [],
                 helpersWanted: ENOUGH_HELPERS,
                 arrivalIsEnough: true, // until the sender asks for more help
+                testers: testMode.findTesters(sender.phone), // when set, nobody else is alerted
                 withdrawn: [], // phones of people who accepted and then could not come
                 totalNotified: 0,
                 timeline: []

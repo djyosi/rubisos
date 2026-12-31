@@ -30,11 +30,13 @@
 
     <div id="desk" hidden>
         <p id="problem" role="alert" hidden></p>
+        <div id="testBanner" hidden><span id="testText"></span> <button id="testOff">Turn it off</button></div>
         <header>
             <h1>🆘 Emergency Center</h1>
             <span id="counts"></span>
             <button id="sound" hidden>🔇 Sound is off. Click to turn it on</button>
             <button id="showStatistics">Statistics</button>
+            <button id="showTest">Test mode</button>
             <button id="showLog">Who looked</button>
             <button id="logout">Log out</button>
         </header>
@@ -52,6 +54,7 @@
                     <div id="activeActions">
                         <p id="handler"></p>
                         <button id="handle" type="button"></button>
+                        <button id="notATest" type="button" class="danger" hidden>This is real: alert everyone</button>
                         <form id="askForm">
                             <label for="radius">Alert more helpers</label>
                             <div class="row">
@@ -106,6 +109,25 @@
         </section>
     </div>
 
+    <dialog id="test">
+        <h2>Test mode</h2>
+        <p>For 8 hours, an SOS from one of these people reaches only the others in this list. The center sees it as usual.
+            An SOS from anyone else is real and still alerts everyone.</p>
+        <ul id="testers"></ul>
+        <form id="testerForm">
+            <label for="testerPhone">Add someone by phone number</label>
+            <div class="row">
+                <input id="testerPhone" type="tel" placeholder="+447700900123" required>
+                <button>Add</button>
+            </div>
+        </form>
+        <p id="testResult" role="status"></p>
+        <div class="row">
+            <button id="testOn" class="danger">Turn test mode on</button>
+            <button id="closeTest">Close</button>
+        </div>
+    </dialog>
+
     <dialog id="log">
         <h2>Who looked</h2>
         <ul id="logEntries"></ul>
@@ -117,6 +139,7 @@
     <script src="/app-name.js"></script>
     <script src="/alert-types.js"></script>
     <script src="/center/statistics.js"></script>
+    <script src="/center/test-mode.js"></script>
     <script src="/center/center.js"></script>
 </body>
 </html>

@@ -19,6 +19,14 @@ a { color: var(--blue); }
 
 #desk { height: 100vh; display: flex; flex-direction: column; }
 #problem { margin: 0; padding: 14px; background: var(--red); color: #000; font-weight: 700; font-size: 18px; text-align: center; }
+#testBanner { padding: 10px 14px; background: var(--amber); color: #000; font-weight: 700; text-align: center; }
+#testBanner button { background: #000; color: #fff; }
+#test h2, #log h2 { font-size: 18px; color: inherit; margin-top: 0; }
+#testers { padding: 0; list-style: none; }
+#testers li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+#testerForm input { flex: 1; min-width: 0; }
+#test label { display: block; margin: 12px 0 4px; color: var(--muted); }
+#notATest { margin-top: 10px; }
 header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
 #counts { color: var(--muted); margin-right: auto; }
 #sound { background: var(--amber); color: #000; font-weight: 700; }

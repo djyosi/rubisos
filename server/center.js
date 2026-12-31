@@ -7,6 +7,7 @@ const APP_NAME = require('../client/app-name');
 const { serveNamed } = require('./services/pages');
 const { isPaused, isAvailable } = require('./services/availability');
 const { describeStatistics, isTimeZone, PERIODS } = require('./center-statistics');
+const { MAX_TESTERS } = require('./center-test-mode');
 const { createSessions, readToken, isValidPhone } = require('./services/auth');
 
 const HOUR = 60 * 60 * 1000;
@@ -41,7 +42,8 @@ const isSameText = (a, b) => {
 };
 
 function createCenter({
-    app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, pushToCaller, cleanText
+    app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, pushToCaller, cleanText,
+    testMode
 }) {
     const operators = (process.env.OPERATOR_PHONES || '').split(',')
         .map(phone => phone.replace(/[^\d+]/g, '')).filter(isValidPhone);
@@ -80,6 +82,7 @@ function createCenter({
         location: { lat: alert.location.lat, lng: alert.location.lng, address: alert.location.address, isOld: Boolean(alert.location.oldSince) },
         responderCount: alert.responders.length,
         handler: describeHandler(alert),
+        isTest: Boolean(alert.testers),
         secondsAgo: secondsSince(alert.createdAt)
     });
 
@@ -118,7 +121,8 @@ function createCenter({
                 .sort((a, b) => endedAt(b) - endedAt(a))
                 .slice(0, MAX_ENDED)
                 .map(describeAlert),
-            helpers: describeHelpers(active)
+            helpers: describeHelpers(active),
+            testMode: testMode.describe()
         };
     }
 
@@ -210,6 +214,35 @@ function createCenter({
         res.json({ success: true, statistics: describeStatistics({ alerts, users, days, zone }) });
     });
 
+    // Test mode. The first time, the operators themselves are proposed as testers.
+    app.get('/api/center/test-mode', requireOperator, (req, res) => {
+        res.json({ success: true, testers: testMode.describePeople(testMode.remembered() || operators) });
+    });
+
+    app.post('/api/center/test-mode/find', requireOperator, (req, res) => {
+        const user = users.get(req.body?.phone);
+        if (!user) return res.status(404).json({ success: false, error: 'Nobody has registered with this number' });
+        record(req.session.phone, `looked up ${user.name} for the test mode`);
+        res.json({ success: true, tester: testMode.describePerson(user) });
+    });
+
+    app.post('/api/center/test-mode', requireOperator, (req, res) => {
+        const { isOn, testerIds } = req.body || {};
+        if (isOn === false) {
+            testMode.switchOff();
+            record(req.session.phone, 'switched the test mode off');
+            return res.json({ success: true });
+        }
+        const ids = Array.isArray(testerIds) ? testerIds.slice(0, MAX_TESTERS) : [];
+        const testers = Array.from(users.values()).filter(({ id }) => ids.includes(id));
+        if (isOn !== true || testers.length < 2) {
+            return res.status(400).json({ success: false, error: 'Choose at least two testers: one to send and one to receive' });
+        }
+        testMode.switchOn(testers.map(({ phone }) => phone), req.session.phone);
+        record(req.session.phone, `switched the test mode on for ${testers.map(({ name }) => name).join(', ')}`);
+        res.json({ success: true });
+    });
+
     // ---- What operators do ----
 
     // Each returns what to answer, or throws a Refusal with the reason
@@ -246,6 +279,18 @@ function createCenter({
             const count = askForMore(alert, radiusKm);
             note(alert, operator, 'team-asked', { count, radiusKm: alert.radiusKm });
             record(operator, 'alerted more helpers for the alert', describeSubject(alert));
+            updateSender(alert);
+            return { count };
+        },
+
+        // A tester really needs help: everyone may be alerted after all
+        'not-a-test'(alert, operator) {
+            needActive(alert);
+            if (!alert.testers) throw new Refusal('This is not a test');
+            alert.testers = null;
+            const count = askForMore(alert);
+            note(alert, operator, 'not-a-test', { count });
+            record(operator, 'turned a test into a real alert, the alert', describeSubject(alert));
             updateSender(alert);
             return { count };
         },

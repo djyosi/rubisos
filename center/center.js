@@ -29,6 +29,7 @@ const EVENTS = {
     'ended-by-team': e => `${e.by} ended the alert: ${END_REASONS[e.why]}${e.text ? `. ${e.text}` : ''}`,
     handling: e => `${e.by} is handling this`,
     'not-handling': e => `${e.by} stopped handling this`,
+    'not-a-test': e => `${e.by} said this is not a test: ${e.count} asked`,
     'team-asked': e => `${e.by} alerted helpers within ${e.radiusKm} km: ${e.count} asked`,
     note: e => `📝 ${e.by}: ${e.text}`,
     reopened: (e, name) => `${name} still needs help and reopened the alert`,
@@ -117,6 +118,7 @@ function showLogin() {
     numbers.clear();
     clearActions();
     closeStatistics();
+    closeTestMode();
     $('actions').hidden = true;
     [$('alerts'), $('recent'), $('summary'), $('history'), $('logEntries')].forEach(element => element.replaceChildren());
     $('log').close();
@@ -242,6 +244,7 @@ function makeCard(alert) {
         make('strong', '', `${describeType(alert)}: ${alert.senderName}`),
         make('span', '', alert.location.address), age
     );
+    if (alert.isTest) card.append(make('span', 'handler', '🧪 Test: only testers are alerted'));
     if (alert.handler) card.append(make('span', 'handler', describeHandler(alert.handler)));
     card.onclick = () => openAlert(alert.alertId);
     return card;
@@ -392,7 +395,8 @@ function drawDetails() {
     );
 }
 
-function drawActions({ situation, handler }) {
+function drawActions({ situation, handler, isTest }) {
+    $('notATest').hidden = !isTest;
     const isMine = handler?.phone === myPhone;
     $('actions').hidden = false;
     $('activeActions').hidden = $('ending').hidden = situation === 'ended';
@@ -422,6 +426,9 @@ $('handle').onclick = () => {
     const current = details?.handler?.phone || null;
     const isHandling = current !== myPhone;
     act('handle', { isHandling, instead: current }, () => '');
+};
+$('notATest').onclick = () => {
+    if (confirm('Alert everyone nearby, not only the testers?')) act('not-a-test', {}, ({ count }) => `Not a test any more. ${count} asked.`);
 };
 $('askForm').onsubmit = event => {
     event.preventDefault();
@@ -481,6 +488,7 @@ function openDesk() {
         showProblem(false);
         drawLists();
         drawMap();
+        drawTestMode();
         checkSound();
     });
     socket.on('details', data => {

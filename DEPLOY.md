@@ -61,6 +61,7 @@
      characters. Operators need the password and a login code, every 12 hours. Without both settings
      the center stays closed. Logins, opened alerts and everything operators do are recorded (button "Who looked").
      Operators can handle an alert, alert helpers up to 25 km away, write notes, end an alert and see statistics.
+     **Test mode** there limits an SOS from chosen testers to the other testers, for 8 hours.
      The map comes from OpenStreetMap, which can see which area an operator is looking at.
 
    Outside production, login codes are printed in the server log when neither way is set up.

@@ -2,6 +2,15 @@
 
 ## To do
 
+### Quiet hours at night for helpers
+Some helpers do not want alerts while they sleep. To think through before building:
+- [ ] Does each helper choose their own hours, and is it off until they do?
+- [ ] Can they still choose to be woken for the most serious types, or for someone very close by?
+- [ ] Do the caller and the emergency center see how many helpers are really available at night?
+- [ ] What happens when everyone nearby has quiet hours: search further away, or wake them after all?
+
+(The emergency center can already pause a helper for 8 hours.)
+
 ### Secret "I'm not really safe" signal
 - [ ] Someone who is forced to end their alert can warn the helpers without it showing on their screen
 

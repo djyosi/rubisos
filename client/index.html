@@ -2072,13 +2072,14 @@
         let ownAlert = null;
         function showAloneWarning() {
             const isAlone = document.getElementById('respondersList').children.length === 0;
-            const { helpersNotified = 0, isWidened = false, question = null } = ownAlert || {};
+            const { helpersNotified = 0, isWidened = false, isTest = false, question = null } = ownAlert || {};
             const number = emergencyNumber(currentUser?.phone);
             let warning = '';
             if (isAlone && question !== 'ended') {
                 if (helpersNotified === 0) warning = `⚠️ No helpers are nearby. Call ${number} now.`;
                 else if (isWidened) warning = `⚠️ Nobody is coming yet. Call ${number} now.`;
             }
+            if (isTest && question !== 'ended') warning = `🧪 Test mode: only the testers are alerted. In a real emergency, call ${number}.`;
             document.getElementById('aloneWarning').textContent = warning;
             document.getElementById('aloneWarning').style.display = warning ? 'block' : 'none';
             document.getElementById('respondersList').style.display = isAlone && helpersNotified === 0 ? 'none' : 'block';
