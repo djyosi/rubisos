@@ -16,7 +16,7 @@ const PORT = 4600; // also in build:simulator
 const BACKGROUND_MINUTES = Number(process.env.BACKGROUND_MINUTES) || 4;
 const wait = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
 // Never waits for ever, and the proxy goes on meanwhile
-const command = async (name, ...args) => (await promisify(execFile)(name, args, { timeout: 90000, killSignal: 'SIGKILL', maxBuffer: 1e8 })).stdout;
+const command = async (name, ...args) => (await promisify(execFile)(name, args, { timeout: 180000, killSignal: 'SIGKILL', maxBuffer: 1e8 })).stdout;
 const simctl = async (...args) => {
     console.log(`${new Date().toISOString()} ${args.slice(0, 4).join(' ')}`);
     return command('xcrun', 'simctl', ...args);
@@ -45,14 +45,20 @@ function check(isRight, text) {
 // In front of the server: logs the app in, taps Accept, and sees what the phone sends
 const sent = []; // times of locations from the app itself
 const beats = []; // times that the page was running
+let hiddenAt = 0; // when the page went to the background
 function startProxy(server, login) {
     const inPage = `<script>
         setInterval(() => fetch('/beat'), 5000);
+        document.addEventListener('visibilitychange', () => fetch(document.hidden ? '/hidden' : '/shown', { keepalive: true }));
         setInterval(() => { if (document.querySelector('#incomingAlertModal.active')) document.getElementById('acceptAlertBtn').click(); }, 1000);
     </script></body>`;
     let isLoggedIn = false;
     const proxy = http.createServer((req, res) => {
         if (req.url === '/beat') { beats.push(Date.now()); return res.end(); }
+        if (req.url === '/hidden' || req.url === '/shown') {
+            hiddenAt = req.url === '/hidden' ? Date.now() : 0;
+            return res.end();
+        }
         if (req.url === '/' && !isLoggedIn) {
             isLoggedIn = true;
             console.log(`${new Date().toISOString()} the app asks for the page`);
@@ -132,8 +138,10 @@ async function run() {
         await until(() => sent.length > 0, 120, 'the app shares its location after accepting');
         await picture('2-accepted');
 
-        await simctl('launch', 'booted', 'com.apple.Preferences');
-        const hiddenAt = Date.now();
+        // On a slow computer this can be done long before the command ends
+        simctl('launch', 'booted', 'com.apple.Preferences').catch(error => console.log('Opening Settings:', error.message));
+        await until(() => hiddenAt, 240, 'another app opens over it');
+        const startedAt = hiddenAt;
         // From 2.8 to 0.4 km away, at a speed that takes the whole time
         simctl('location', 'booted', 'start', `--speed=${(2400 / (BACKGROUND_MINUTES * 60)).toFixed(2)}`, spot(2.8), spot(0.4))
             .catch(error => console.log('The route ended:', error.message)); // some versions answer only at its end
@@ -141,15 +149,16 @@ async function run() {
         await picture('3-other-app-open');
         await wait(BACKGROUND_MINUTES * 60 - 15);
 
-        const times = [hiddenAt, ...sent.filter(time => time > hiddenAt), Date.now()];
+        const times = [startedAt, ...sent.filter(time => time > startedAt), Date.now()];
         const longestGap = Math.max(...times.slice(1).map((time, i) => time - times[i])) / 1000;
-        const beatsSince = beats.filter(time => time > hiddenAt).length;
+        const beatsSince = beats.filter(time => time > startedAt).length;
         report(`${times.length - 2} locations in ${BACKGROUND_MINUTES} minutes in the background, longest gap ${longestGap.toFixed(0)} s.`);
         console.log(`The page itself ran ${beatsSince} of ${BACKGROUND_MINUTES * 12} times.`);
         check(longestGap < 45, 'locations keep coming with another app open');
         report(`The caller saw: ${progress.map(({ distance }) => distance).filter((d, i, all) => d !== all[i - 1]).join(', ')}`);
         check(parseFloat(progress.at(-1)?.distance) < 0.8 || / m$/.test(progress.at(-1)?.distance), 'the caller sees the helper come closer');
 
+        check(hiddenAt === startedAt, 'the app stayed in the background');
         const stoppedAt = Date.now();
         await wait(60);
         const still = [stoppedAt, ...sent.filter(time => time > stoppedAt), Date.now()];
