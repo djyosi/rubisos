@@ -4,7 +4,7 @@
   "webDir": "www",
   "backgroundColor": "#1a1a2e",
   "server": {
-    "url": "https://rubisos.onrender.com",
+    "url": "https://rubisos-test.onrender.com",
     "errorPath": "offline.html"
   },
   "ios": { "contentInset": "never" },

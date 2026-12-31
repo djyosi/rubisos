@@ -3,6 +3,8 @@
 The same HelpHood pages as in the browser (`server.url` in `capacitor.config.json`), inside a real app made with
 [Capacitor](https://capacitorjs.com). Changes to `client/` reach it at once. Only changes in this folder need a new build.
 
+**Now it opens the test site.** Before real users get it, change the address there and in `www/offline.html`.
+
 What the app adds:
 
 - **Location with the phone locked or Waze open** (`ios/App/App/JourneySharing.swift`). It starts when a helper accepts
