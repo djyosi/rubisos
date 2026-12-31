@@ -173,10 +173,10 @@ function lookUpAddress(alert) {
     });
 }
 
-// Alerts those close by, or everyone in the wider area when there is nobody to wait for
+// Alerts those close by, or everyone in the wider area when there are too few to wait for
 function alertNearest(alert) {
     alertHelpers(alert, alert.radiusKm || NEAR_KM);
-    if (alert.recipients.length === 0) alertHelpers(alert, WIDE_KM);
+    if (alert.recipients.length < ENOUGH_HELPERS) alertHelpers(alert, WIDE_KM);
     else scheduleWidening(alert);
 }
 

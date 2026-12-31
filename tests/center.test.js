@@ -157,7 +157,8 @@ test('the most urgent alert comes first: nobody coming, then a silent caller, th
 
 test('widening, dropping out and a helper ending the alert are recorded too', async t => {
     const far = { lat: HERE.lat + 1, lng: HERE.lng };
-    const [sender, helper] = await Promise.all([connect(t, 'Eve', far), connect(t, 'Fay', far)]);
+    // Three close by, so that people further away are asked only later
+    const [sender, helper] = await Promise.all(['Eve', 'Fay', 'Gil', 'Hod'].map(name => connect(t, name, far)));
     const desk = await watch(t, await operatorToken());
     const alertId = await sos(t, sender, { location: far });
     desk.socket.emit('open-alert', { alertId });
