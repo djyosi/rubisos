@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { io } = require('socket.io-client');
 const { chromium } = require('playwright');
-const { startServer } = require('./helpers');
+const { startServer, loginThroughUI } = require('./helpers');
 const { describeStatistics } = require('../server/center-statistics');
 
 const PASSWORD = 'correct horse battery';
@@ -113,6 +113,39 @@ test('only one operator handles an alert, and taking over needs to know from who
     assert.equal((await second.act('handle', { alertId, isHandling: true, instead: first.phone })).success, true);
     second.socket.disconnect();
     await first.until('overview', find(alertId, x => x.handler?.phone === second.phone && !x.handler.isHere));
+});
+
+test('the center sees by name who was alerted, who saw it and who cannot help, and numbers only on request', async t => {
+    const here = nextPlace();
+    const [sender, ...helpers] = await Promise.all(['Ava', 'Bob', 'Cleo', 'Dov', 'Eve'].map(name => connect(t, name, here)));
+    const [bob, cleo, dov, eve] = helpers;
+    const stranger = await connect(t, 'Zoe', nextPlace());
+    const desk = await operate(t);
+    const alertId = await sos(sender, here);
+    desk.socket.emit('open-alert', { alertId });
+    const names = d => Object.fromEntries(d.asked.map(p => [p.name, p.answer]));
+    const before = await desk.until('details', d => d.alertId === alertId && d);
+    assert.deepEqual(names(before), { Bob: 'alerted', Cleo: 'alerted', Dov: 'alerted', Eve: 'alerted' });
+
+    await assert.rejects(bob.send('alert-seen', { alertId })); // it needs no answer
+    await assert.rejects(cleo.send('alert-declined', { alertId }));
+    await assert.rejects(stranger.send('alert-seen', { alertId })); // was not alerted
+    await dov.send('respond-to-alert', { alertId });
+    await eve.send('respond-to-alert', { alertId });
+    await eve.send('withdraw-response', { alertId });
+    const after = await desk.until('details', d => d.asked.length === 3 && names(d).Eve === 'withdrew' && d);
+    assert.deepEqual(names(after), { Eve: 'withdrew', Bob: 'seen', Cleo: 'declined' });
+    assert.equal(after.responders[0].name, 'Dov');
+    for (const { phone } of [bob, cleo, eve]) assert.equal(JSON.stringify(after).includes(phone), false);
+
+    const { id } = after.asked.find(p => p.name === 'Bob');
+    assert.deepEqual(await desk.act('show-number', { alertId, helperId: id }), { success: true, phone: bob.phone });
+    assert.equal((await desk.act('show-number', { alertId, helperId: 'someone' })).success, false);
+    assert.equal((await desk.act('show-number', { alertId })).success, false);
+    const { data } = await server.request('GET', '/api/center/log', { token: desk.token });
+    assert.ok(data.entries.some(e => e.action.includes('number of Bob') && e.operator === desk.phone && e.alertId === alertId));
+    // Neither the caller nor other helpers learn who saw it
+    assert.doesNotMatch(JSON.stringify([sender.got, dov.got]), /seenAt|declinedAt|Cleo/);
 });
 
 test('notes are kept for the center, and the phone app never gets them', async t => {
@@ -340,6 +373,43 @@ test('on screen: handle an alert, write a note, alert more helpers and end it', 
     await sender.send('reopen-alert', { alertId });
     await card(alertId).waitFor();
     await page.waitForFunction(before => soundsPlayed > before, sounds);
+    assert.equal(page.problem, undefined);
+});
+
+test('on screen: an alert counts as seen only when it is in front of someone', async t => {
+    const page = await openCenter(t);
+    const here = nextPlace();
+    const context = await browser.newContext({ geolocation: { latitude: here.lat, longitude: here.lng }, permissions: ['geolocation'] });
+    t.after(() => context.close());
+    const helper = await context.newPage();
+    const phone = `+4477008${String(++counter).padStart(5, '0')}`;
+    await server.signUp(phone, 'Noa <b>x</b>');
+    await loginThroughUI(helper, server, phone);
+    await helper.locator('#screen-home.active').waitFor();
+    await wait(500);
+    // The phone is locked, or another app is open
+    const setHidden = hidden => helper.evaluate(value => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+    await setHidden(true);
+
+    const sender = await connect(t, 'Oz', here);
+    const alertId = await sos(sender, here);
+    await page.locator(`#alerts .alert[data-id="${alertId}"]`).click();
+    const row = page.locator('#history li', { hasText: 'Noa <b>x</b>' });
+    await helper.locator('#incomingAlertModal.active').waitFor();
+    await wait(1500);
+    await row.filter({ hasText: 'has not opened it yet' }).waitFor();
+    await setHidden(false);
+    await row.filter({ hasText: 'Saw it at' }).waitFor();
+
+    assert.equal((await page.textContent('#details')).includes(phone), false);
+    await row.locator('button', { hasText: 'Show number' }).click();
+    await page.locator(`#history a[href="tel:${phone}"]`).waitFor();
+    await shoot(page, 'who-saw');
+    await helper.click('#declineAlertBtn');
+    await row.filter({ hasText: "Can't help" }).waitFor();
     assert.equal(page.problem, undefined);
 });
 

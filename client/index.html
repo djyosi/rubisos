@@ -739,6 +739,8 @@
                 When you send an SOS, people nearby see your name and where you are. Those who come to help
                 also see your phone number, and can follow your location until the alert ends.
                 The {{APP_NAME}} team can see your alerts and your last known location, so that they can help.
+                When you are alerted to help someone, they also see your name, whether you saw the alert and what you
+                answered, and they can look up your phone number to call you.
                 They may not be watching, so in an emergency always call the emergency services too.
             </p>
 
@@ -1268,7 +1270,10 @@
             // Accept/Decline alert
             document.getElementById('acceptAlertBtn').addEventListener('click', handleAcceptAlert);
             document.getElementById('declineAlertBtn').addEventListener('click', () => {
-                if (incomingAlertData) saveResponse(incomingAlertData.alertId, 'decline');
+                if (incomingAlertData) {
+                    saveResponse(incomingAlertData.alertId, 'decline');
+                    socket?.emit('alert-declined', { alertId: incomingAlertData.alertId });
+                }
                 closeModal('incomingAlertModal');
             });
 
@@ -2362,7 +2367,15 @@
                 `https://www.google.com/maps/search/?api=1&query=${data.location.lat},${data.location.lng}`;
 
             document.getElementById('incomingAlertModal').classList.add('active');
+            reportSeen();
         }
+
+        // Lets the emergency center know who really had the alert in front of them. A notification does not count.
+        function reportSeen() {
+            const isOpen = document.getElementById('incomingAlertModal').classList.contains('active');
+            if (isOpen && !document.hidden && incomingAlertData) socket?.emit('alert-seen', { alertId: incomingAlertData.alertId });
+        }
+        document.addEventListener('visibilitychange', reportSeen);
 
         function showDetails(description) {
             document.getElementById('alertDetails').textContent = description;

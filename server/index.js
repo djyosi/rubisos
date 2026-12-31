@@ -1170,6 +1170,14 @@ io.on('connection', (socket) => {
         }
     });
 
+    // An alerted person had the alert on their screen, or said that they can't help. Only the emergency center sees this.
+    const noteAnswer = (event, field) => socket.on(event, (data) => {
+        const recipient = inMemoryAlerts.get(data?.alertId)?.recipients.find(r => r.phone === socket.userPhone);
+        if (recipient) recipient[field] = recipient[field] || Date.now();
+    });
+    noteAnswer('alert-seen', 'seenAt');
+    noteAnswer('alert-declined', 'declinedAt');
+
     // Whether a helper's device really made a sound
     socket.on('siren-status', (data) => {
         console.log(`🔔 Siren${data?.test ? ' test' : ''}: ${data?.playing ? 'playing' : 'BLOCKED'}, app ${data?.visible ? 'on screen' : 'in background'} (${socket.userId})`);

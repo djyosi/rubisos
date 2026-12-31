@@ -44,6 +44,7 @@ let overview = null;
 let details = null;
 let openId = null;
 let myPhone = null;
+const numbers = new Map(); // helper id -> the number we asked for, while their alert is open
 const drafts = new Map(); // alertId -> a note that was not saved yet
 let receivedAt = 0;
 let detailsAt = 0;
@@ -113,6 +114,7 @@ function showLogin() {
     overview = details = openId = null;
     seen.clear();
     drafts.clear();
+    numbers.clear();
     clearActions();
     closeStatistics();
     $('actions').hidden = true;
@@ -278,6 +280,7 @@ function switchTo(alertId) {
     clearActions();
     $('actions').hidden = true;
     $('history').replaceChildren();
+    numbers.clear();
     openId = alertId;
     $('note').value = drafts.get(alertId) || '';
 }
@@ -310,6 +313,34 @@ function makeCall(phone, text, className) {
     return link;
 }
 
+const describeClock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const ANSWERS = {
+    withdrew: () => '↩️ Was coming, but can no longer come',
+    seen: at => `👁️ Saw it at ${at}, no answer yet`,
+    alerted: at => `🔔 Alerted at ${at}, has not opened it yet`,
+    declined: at => `❌ Can't help, answered at ${at}`
+};
+
+// Someone who was alerted and is not helping
+function makeAsked({ id, name, answer, at }) {
+    const item = make('li');
+    item.dataset.id = id;
+    item.append(make('strong', '', name), make('div', 'muted', ANSWERS[answer](at && describeClock(at))));
+    if (numbers.has(id)) {
+        item.append(makeCall(numbers.get(id), `📞 ${numbers.get(id)}`));
+        return item;
+    }
+    const show = make('button', 'small', 'Show number');
+    show.onclick = async () => {
+        const { success, isOpen, phone } = await act('show-number', { helperId: id }, () => '');
+        if (!success || !isOpen) return;
+        numbers.set(id, phone);
+        drawDetails();
+    };
+    item.append(show);
+    return item;
+}
+
 function drawDetails() {
     if (!details) return;
     const alert = details;
@@ -327,11 +358,12 @@ function drawDetails() {
         item.append(make('strong', '', r.name), make('div', 'muted', progress), makeCall(r.phone, `📞 ${r.phone}`));
         helpers.append(item);
     });
+    alert.asked.forEach(person => helpers.append(makeAsked(person)));
     const timeline = make('ul');
     alert.timeline.forEach(entry => {
         const item = make('li');
         const text = EVENTS[entry.type]?.(entry, alert.senderName) || entry.type;
-        item.append(make('span', 'muted', `${new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} `), text);
+        item.append(make('span', 'muted', `${describeClock(entry.at)} `), text);
         timeline.append(item);
     });
 
@@ -348,7 +380,7 @@ function drawDetails() {
     drawActions(alert);
     $('history').replaceChildren(
         make('h2', '', `Helpers (${alert.notified} alerted within ${alert.radiusKm} km)`),
-        alert.responders.length ? helpers : make('p', 'muted', 'Nobody'),
+        helpers.children.length ? helpers : make('p', 'muted', 'Nobody'),
         make('h2', '', 'What happened'),
         alert.timeline.length ? timeline : make('p', 'muted', 'Not recorded for this older alert')
     );

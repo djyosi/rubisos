@@ -120,6 +120,19 @@ function createCenter({
         };
     }
 
+    // Everyone who was alerted and is not helping. Their numbers are shown, and recorded, only when asked for.
+    const ANSWERS = ['withdrew', 'seen', 'alerted', 'declined'];
+    const describeAsked = ({ recipients, responders, withdrawn }) => recipients
+        .filter(({ phone }) => !responders.some(r => r.phone === phone))
+        .map(({ userId, phone, notifiedAt, seenAt, declinedAt }) => {
+            const person = { id: userId, name: users.get(phone)?.name || 'Unknown' };
+            if (withdrawn.includes(phone)) return { ...person, answer: 'withdrew' };
+            if (declinedAt) return { ...person, answer: 'declined', at: declinedAt };
+            if (seenAt) return { ...person, answer: 'seen', at: seenAt };
+            return { ...person, answer: 'alerted', at: notifiedAt.getTime() };
+        })
+        .sort((a, b) => ANSWERS.indexOf(a.answer) - ANSWERS.indexOf(b.answer));
+
     const describeDetails = (alert) => ({
         ...describeAlert(alert),
         senderPhone: alert.senderPhone,
@@ -134,6 +147,7 @@ function createCenter({
             eta: r.eta == null ? 'Unknown' : GeoService.formatDuration(r.eta),
             secondsAgo: secondsSince(r.updatedAt)
         })),
+        asked: describeAsked(alert),
         timeline: alert.timeline
     });
 
@@ -231,6 +245,14 @@ function createCenter({
             record(operator, 'alerted more helpers for the alert', describeSubject(alert));
             updateSender(alert);
             return { count };
+        },
+
+        'show-number'(alert, operator, { helperId }) {
+            const helper = alert.recipients.find(r => r.userId === helperId);
+            if (!helper) throw new Refusal('This person was not alerted');
+            const name = users.get(helper.phone)?.name || 'Unknown';
+            record(operator, `looked up the number of ${name}, for the alert`, describeSubject(alert));
+            return { phone: helper.phone };
         },
 
         'add-note'(alert, operator, { text }) {
