@@ -16,6 +16,6 @@
   },
   "scripts": {
     "open": "cap sync ios && cap open ios",
-    "build:simulator": "cap sync ios && node -e \"const f='ios/App/App/capacitor.config.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f));c.server.url='http://localhost:4600/start';fs.writeFileSync(f,JSON.stringify(c))\" && xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build && plutil -insert NSAppTransportSecurity -json '{\"NSAllowsLocalNetworking\":true}' build/Build/Products/Debug-iphonesimulator/App.app/Info.plist"
+    "build:simulator": "cap sync ios && node -e \"const f='ios/App/App/capacitor.config.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f));c.server.url='http://localhost:4600';fs.writeFileSync(f,JSON.stringify(c))\" && xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build && plutil -insert NSAppTransportSecurity -json '{\"NSAllowsLocalNetworking\":true}' build/Build/Products/Debug-iphonesimulator/App.app/Info.plist"
   }
 }

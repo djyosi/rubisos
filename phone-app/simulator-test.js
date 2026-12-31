@@ -41,15 +41,17 @@ function startProxy(server, login) {
         setInterval(() => fetch('/beat'), 5000);
         setInterval(() => { if (document.querySelector('#incomingAlertModal.active')) document.getElementById('acceptAlertBtn').click(); }, 1000);
     </script></body>`;
+    let isLoggedIn = false;
     const proxy = http.createServer((req, res) => {
         if (req.url === '/beat') { beats.push(Date.now()); return res.end(); }
-        if (req.url === '/start') {
+        if (req.url === '/' && !isLoggedIn) {
+            isLoggedIn = true;
             console.log(`${new Date().toISOString()} the app asks for the page`);
             res.setHeader('Content-Type', 'text/html');
             return res.end(`<script>
                 localStorage.setItem('rubisos_token', ${JSON.stringify(login.token)});
                 localStorage.setItem('rubisos_user', ${JSON.stringify(JSON.stringify(login.user))});
-                location.replace('/');
+                location.reload();
             </script>`);
         }
         if (req.url === '/api/users/journey-location') sent.push(Date.now());
@@ -85,7 +87,7 @@ async function until(isTrue, seconds, text) {
     picture('failed');
     try {
         const log = simctl('spawn', 'booted', 'log', 'show', '--last', '6m', '--style', 'compact', '--predicate', 'process == "App"');
-        console.log(log.split('\n').slice(-150).join('\n'));
+        console.log(log.split('\n').filter(line => !line.includes('compose failure')).slice(-60).join('\n'));
     } catch (error) { console.log('No log of the app:', error.message); }
     throw new Error(text);
 }
