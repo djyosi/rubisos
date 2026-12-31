@@ -8,6 +8,8 @@ const path = require('path');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
+const APP_NAME = require('../client/app-name');
+const { serveNamed } = require('./services/pages');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const { findAddress } = require('./services/geocoding');
@@ -37,6 +39,7 @@ app.use(cors());
 const whatsapp = createWhatsApp();
 app.use('/api/whatsapp/webhook', whatsapp.createWebhook(message => answerLogin(message)));
 app.use(express.json({ limit: '10mb' }));
+app.use(serveNamed(path.join(__dirname, '../client')));
 app.use(express.static(path.join(__dirname, '../client')));
 app.use('/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/dist')));
 
@@ -427,7 +430,7 @@ function checkSender(alert) {
         record(alert, 'asked');
         updateSender(alert);
         pushToCaller(alert, {
-            title: '❓ Do you still need help?', body: 'Open rubiSOS and tell us how you are.'
+            title: '❓ Do you still need help?', body: `Open ${APP_NAME} and tell us how you are.`
         });
         scheduleCheck(alert);
         return;
@@ -459,10 +462,10 @@ function describeEnd(alert, helper) {
         'false-alarm': isDangerous ? `${name} says it was a false alarm` : 'It was a false alarm',
         ended: `${helperName} is with ${name} and ended the alert`,
         team: {
-            safe: `The rubiSOS team says ${name} is safe`,
+            safe: `The ${APP_NAME} team says ${name} is safe`,
             'emergency-services': `The emergency services are helping ${name}`,
-            'false-alarm': 'The rubiSOS team says it was a false alarm',
-            other: `The rubiSOS team ended the alert of ${name}`
+            'false-alarm': `The ${APP_NAME} team says it was a false alarm`,
+            other: `The ${APP_NAME} team ended the alert of ${name}`
         }[why]
     }[reason];
     const advice = isDangerous ? 'If something feels wrong, call them or the police. ' : '';
@@ -1264,7 +1267,7 @@ io.on('connection', (socket) => {
             endAlert(alert, { reason: 'ended', helperName: helper.name, helperPhone: helper.phone });
             updateSender(alert);
             pushToCaller(alert, {
-                title: `✅ ${helper.name} ended your alert`, body: 'Still need help? Open rubiSOS to tell everyone.'
+                title: `✅ ${helper.name} ended your alert`, body: `Still need help? Open ${APP_NAME} to tell everyone.`
             });
             reply(ack, 'alert-ended', { success: true, alertId: alert.alertId });
             console.log(`✅ Alert ${alert.alertId} ended by ${helper.userId}`);
@@ -1388,11 +1391,6 @@ app.get('/api/stats', (req, res) => {
     });
 });
 
-// Serve main HTML
-app.get('/', (req, res) => {
-    res.sendFile(path.join(__dirname, '../client/index.html'));
-});
-
 // Error handling
 app.use((err, req, res, next) => {
     console.error(err.stack);
@@ -1410,7 +1408,7 @@ async function start() {
 
     server.listen(PORT, () => {
         console.log('🆘 ╔══════════════════════════════════════╗');
-        console.log('🆘 ║     rubiSOS Server Running!          ║');
+        console.log(`🆘 ║     ${APP_NAME} Server Running!          ║`);
         console.log('🆘 ╠══════════════════════════════════════╣');
         console.log(`🆘 ║  Port: ${PORT}                          ║`);
         console.log(`🆘 ║  Local: http://localhost:${PORT}        ║`);

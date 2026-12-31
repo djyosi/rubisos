@@ -1,4 +1,7 @@
-# 🆘 rubiSOS - Emergency Safety App
+# 🆘 HelpHood - Emergency Safety App
+
+The name people see is set in `client/app-name.js`. The repository, the web address, and what is stored on
+phones and in the database keep the earlier name, rubiSOS.
 
 ## One-tap SOS for immediate danger
 

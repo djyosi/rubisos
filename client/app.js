@@ -1,4 +1,4 @@
-// rubiSOS Client Application
+// Client Application
 const SERVER_URL = window.location.origin;
 let socket = null;
 let currentUser = null;
@@ -24,7 +24,7 @@ const connectionText = document.getElementById('connectionText');
 
 // Initialize
 window.addEventListener('load', () => {
-    console.log('🆘 rubiSOS initializing...');
+    console.log('🆘 Initializing...');
     initSocket();
     getLocation();
 });

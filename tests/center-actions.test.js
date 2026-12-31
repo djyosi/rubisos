@@ -148,7 +148,7 @@ test('an operator ends an alert: helpers turn back, and the caller can reopen it
     assert.equal(over.title, 'The emergency services are helping Eli');
     assert.match(over.message, /turn back/);
     const state = await until(() => { const s = sender.last('alert-state'); return s?.question === 'ended' && s; });
-    assert.equal(state.endedBy, 'The rubiSOS team');
+    assert.equal(state.endedBy, 'The HelpHood team');
     assert.doesNotMatch(JSON.stringify([sender.got, helper.got]), /Crew 12|\+44770060/); // nor who the operator is
     assert.match((await desk.act('ask-more', { alertId, radiusKm: 3 })).error, /already ended/);
 
