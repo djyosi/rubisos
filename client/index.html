@@ -410,6 +410,7 @@
         #respondersList .responder-item {
             flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; padding: 14px; border: 0; border-radius: 12px; background: #0b6b2b;
         }
+        #respondersList .responder-item.unconfirmed { background: #6e4a00; }
         #respondersList .responder-name { width: 100%; font-size: 20px; overflow-wrap: anywhere; }
         #respondersList .responder-eta { font-size: 16px; }
         #respondersList .responder-age { font-size: 13px; }
@@ -1112,6 +1113,7 @@
 
             <p style="text-align: center; margin-bottom: 20px;" id="navAddress"></p>
             <p id="navLocationNote" style="display: none; margin-bottom: 20px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
+            <p id="navClaimNote" style="display: none; margin-bottom: 20px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
             <p style="text-align: center; margin-bottom: 20px; overflow-wrap: anywhere;" id="navDetails"></p>
             <div id="navMedical" style="display: none; margin-bottom: 20px; padding: 12px; border-radius: 8px; background: #222; overflow-wrap: anywhere;"></div>
             <button class="btn btn-primary" id="findBtn" style="display: none;">🧭 Find them on a map</button>
@@ -1468,7 +1470,20 @@
             socket.on('responder-progress', (data) => {
                 if (data.alertId !== currentAlertId) return;
                 showResponder(data);
-                if (data.isAlmostThere) showToast(`${data.responderName} is almost there!`, 'success', 6000);
+                if (!data.isAlmostThere) return;
+                showToast(`📍 ${data.responderName} is nearby`, 'success', 6000);
+                alertCaller();
+            });
+
+            // A helper says that they are here, and their location does not confirm it
+            socket.on('responder-says-arrived', (data) => {
+                if (data.alertId !== currentAlertId) return;
+                showResponder(data);
+                const message = `${data.responderName} says they have arrived. Their location does not confirm it.`;
+                showToast(`❔ ${message}`, '', 8000);
+                alertCaller();
+                addNotification({ type: 'response', title: '❔ Is Your Helper There?', message, timestamp: new Date() });
+                updateBadge('notificationBadge');
             });
 
             // Someone who was coming no longer can
@@ -2286,15 +2301,22 @@
 
         // Tells the person who needs help that we are there. Resolves with true once they will be told.
         async function markArrived(alertId) {
-            const result = await request('mark-arrived', { alertId });
+            await findFreshLocation();
+            const isFresh = currentLocation && Date.now() - locatedAt < 60 * 1000;
+            const result = await request('mark-arrived', { alertId, ...(isFresh && { location: currentLocation }) });
             if (!result || !result.success) {
                 showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
                 return false;
             }
-            saveResponse(alertId, 'arrived');
-            if (respondingAlertId === alertId) setJourney({ ...journey, status: 'arrived' });
-            showToast('Marked as arrived!', 'success');
-            return true;
+            if (respondingAlertId === alertId) setJourney(result.journey);
+            if (!result.isConfirmed) showToast(`Not confirmed yet. ${result.reason}`, 'error', 8000);
+            return result.isConfirmed;
+        }
+
+        // The server compares it with where the caller is. Never waits long for GPS.
+        function findFreshLocation() {
+            if (currentLocation && Date.now() - locatedAt < 5000) return null;
+            return Promise.race([getCurrentLocation(true), new Promise(resolve => setTimeout(resolve, 5000))]);
         }
 
         // Tells the person who needs help that we can no longer come. Resolves with true once they will be told.
@@ -2391,6 +2413,11 @@
 
         // Keeps the card on the home screen and the directions up to date. null: not on our way to anyone.
         function setJourney(data) {
+            const isArrival = data?.status === 'arrived' && journey?.alertId === data.alertId && journey.status === 'coming';
+            if (isArrival) {
+                saveResponse(data.alertId, 'arrived');
+                showToast(`📍 You have arrived. ${data.senderName} has been told.`, 'success', 6000);
+            }
             journey = data;
             respondingAlertId = data ? data.alertId : null;
             shareLocationWhileComing();
@@ -2424,6 +2451,10 @@
             document.getElementById('googleLink').href = data.googleMaps;
             document.getElementById('appleLink').href = data.appleMaps;
 
+            const isClaim = !hasArrived && Boolean(data.saysArrived);
+            showNote('navClaimNote', isClaim
+                ? `Your arrival is not confirmed: your phone's location does not match yet. Get closer, or ask ${data.senderName} to tap "They are with me".` : '');
+            document.getElementById('markArrivedBtn').textContent = isClaim ? '🔄 Check my location again' : "✅ I've Arrived";
             document.getElementById('markArrivedBtn').style.display = hasArrived ? 'none' : 'block';
             document.getElementById('withdrawBtn').style.display = hasArrived ? 'none' : 'block';
             document.getElementById('endAlertBtn').style.display = hasArrived ? 'block' : 'none';
@@ -2457,14 +2488,24 @@
                 list.appendChild(item);
             }
             const hasArrived = data.status === 'arrived';
+            item.classList.toggle('unconfirmed', !hasArrived && Boolean(data.saysArrived));
+            let [icon, stage] = ['🚗', 'is on the way to you'];
+            if (hasArrived) [icon, stage] = ['📍', 'has arrived'];
+            else if (data.saysArrived) [icon, stage] = ['❔', 'says they have arrived'];
+            else if (data.isNear) [icon, stage] = ['📍', 'is nearby'];
+            const distance = data.distance === 'Unknown' ? 'Distance unknown' : `${data.distance} away`;
             item.innerHTML = `
-                <span class="responder-name">${hasArrived ? '📍' : '🚗'} ${escapeHtml(data.responderName)} ${hasArrived ? 'has arrived' : 'is on the way to you'}</span>
-                ${hasArrived ? '' : `
-                    <span><span class="responder-eta">${escapeHtml(data.eta)}</span> ${escapeHtml(data.distance)}</span>
-                    <span class="responder-age"></span>
-                `}
+                <span class="responder-name">${icon} ${escapeHtml(data.responderName)} ${stage}</span>
+                ${data.saysArrived ? '<span style="width: 100%;">Not confirmed by their location. If you cannot see them, call them.</span>' : ''}
+                <span>${hasArrived || data.saysArrived ? '' : `<span class="responder-eta">${escapeHtml(data.eta)}</span> `}${escapeHtml(distance)}</span>
+                <span class="responder-age"></span>
+                ${data.saysArrived ? '<button class="btn btn-success confirm-arrival" style="margin: 0;">✅ They are with me</button>' : ''}
                 <a href="tel:${escapeHtml(data.responderPhone)}">📞 Call ${escapeHtml(data.responderPhone)}</a>
             `;
+            item.querySelector('.confirm-arrival')?.addEventListener('click', async () => {
+                const result = await request('confirm-arrival', { alertId: currentAlertId, phone: data.responderPhone });
+                if (!result?.success) showToast('No confirmation from the server. Please try again.', 'error');
+            });
             item.dataset.updatedAt = Date.now() - data.secondsAgo * 1000;
             showAloneWarning();
             refreshResponderAges();
@@ -2488,14 +2529,7 @@
         function shareLocationWhileComing() {
             const isNeeded = journey?.status === 'coming' || isFinding || Boolean(currentAlertId);
             if (isNeeded && locationWatch === null && navigator.geolocation) {
-                locationWatch = navigator.geolocation.watchPosition(({ coords }) => {
-                    currentLocation = { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
-                    locatedAt = Date.now();
-                    updateFind();
-                    const isClose = isFinding || Boolean(currentAlertId);
-                    const wait = isClose ? Math.min(locationInterval, 4000) : locationInterval;
-                    if (locationTimer === null) locationTimer = setTimeout(sendProgress, wait);
-                }, error => console.error('Could not follow the location:', error), { enableHighAccuracy: true });
+                locationWatch = navigator.geolocation.watchPosition(locationFound, error => console.error('Could not follow the location:', error), { enableHighAccuracy: true });
             } else if (!isNeeded && locationWatch !== null) {
                 navigator.geolocation.clearWatch(locationWatch);
                 clearTimeout(locationTimer);
@@ -2504,12 +2538,34 @@
             }
         }
 
+        function locationFound({ coords }) {
+            currentLocation = { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
+            locatedAt = Date.now();
+            updateFind();
+            const isClose = isFinding || Boolean(currentAlertId);
+            const wait = isClose ? Math.min(locationInterval, 4000) : locationInterval;
+            if (locationTimer === null) locationTimer = setTimeout(sendProgress, wait);
+        }
+
+        // A phone that lies still reports nothing new, and then nobody would know that we stay with the caller
+        let isLocating = false;
+        setInterval(() => {
+            const isSilent = locationWatch !== null && journey?.status === 'coming' && Date.now() - locatedAt >= locationInterval;
+            if (!isSilent || document.hidden || isLocating) return;
+            isLocating = true;
+            navigator.geolocation.getCurrentPosition(
+                position => { isLocating = false; if (locationWatch !== null) locationFound(position); },
+                () => { isLocating = false; },
+                { enableHighAccuracy: true, timeout: 10000 }
+            );
+        }, 1000);
+
         async function sendProgress() {
             locationTimer = null;
             const result = await request('update-location', { location: currentLocation });
-            // We may have arrived or withdrawn while waiting for the answer
+            // We may have withdrawn, or heard that we have arrived, while waiting for the answer
             const isSame = journey && journey.status === 'coming' && result?.journey?.alertId === journey.alertId;
-            if (isSame && result.journey.status === 'coming') setJourney(result.journey);
+            if (isSame) setJourney(result.journey);
         }
 
         // Helper functions

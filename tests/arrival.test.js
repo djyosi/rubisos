@@ -71,7 +71,7 @@ test('a caller who was away sees it when they come back', async t => {
     await sender.locator('#respondersList', { hasText: 'Hal' }).waitFor();
     await sender.goto('about:blank');
     await helper.click('#markArrivedBtn');
-    await helper.locator('#toast', { hasText: 'Marked as arrived' }).waitFor();
+    await helper.locator('#toast', { hasText: 'You have arrived' }).waitFor();
     await sender.goto(server.url);
     await message(sender, 'Hal has arrived').waitFor();
 });
@@ -99,10 +99,10 @@ test('the message goes away when the helper ends the alert', async t => {
 
 test('a card that stays says who is on the way, with a sound, on whatever screen the caller is', async t => {
     const [sender, helper] = await start(t, 'medical', 'Hal');
-    await card(sender, 'Hal is on the way to you').waitFor();
+    await card(sender, 'Hal is nearby').waitFor();
     assert.equal(await sender.evaluate(() => chimes), 1);
     await sender.waitForTimeout(3500); // longer than the messages at the bottom
-    assert.equal(await card(sender, 'Hal is on the way to you').isVisible(), true);
+    assert.equal(await card(sender, 'Hal is nearby').isVisible(), true);
     assert.equal(await sender.getAttribute('#respondersList a', 'href'), `tel:${helper.phone}`);
 
     await sender.evaluate(() => navigateTo('profile'));
@@ -111,7 +111,7 @@ test('a card that stays says who is on the way, with a sound, on whatever screen
     await helper.evaluate(() => request('withdraw-response', { alertId: respondingAlertId }));
     await helper.evaluate(id => request('respond-to-alert', { alertId: id }), await sender.evaluate(() => currentAlertId));
     await sender.locator('#screen-home.active').waitFor();
-    await card(sender, 'Hal is on the way to you').waitFor();
+    await card(sender, 'Hal is nearby').waitFor();
 
     await helper.evaluate(id => request('mark-arrived', { alertId: id }), await sender.evaluate(() => currentAlertId));
     await sender.click('#arrivedOk');
@@ -132,7 +132,7 @@ test('where a noise is dangerous everything is silent, also as a notification', 
     const heard = {};
     for (const type of ['medical', 'violence']) {
         const [sender, helper] = await start(t, type, 'Hal');
-        await card(sender, 'Hal is on the way to you').waitFor();
+        await card(sender, 'Hal is nearby').waitFor();
         const endpoint = `https://web.push.apple.com/${type}`;
         await server.request('POST', '/api/users/push-subscription', {
             token: await sender.evaluate(() => localStorage.getItem('rubisos_token')),

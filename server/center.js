@@ -42,7 +42,7 @@ const isSameText = (a, b) => {
 };
 
 function createCenter({
-    app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, pushToCaller, cleanText,
+    app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, pushToCaller, cleanText, describeStage,
     testMode
 }) {
     const operators = (process.env.OPERATOR_PHONES || '').split(',')
@@ -74,6 +74,12 @@ function createCenter({
     );
 
     // Phone numbers and descriptions are shown, and recorded, only once an alert is opened
+    // The helper to watch, for the list of alerts
+    function describeClosest({ status, responders }) {
+        const [closest] = status !== 'active' ? [] : responders.filter(r => r.distance != null)
+            .sort((a, b) => (b.status === 'arrived') - (a.status === 'arrived') || a.distance - b.distance);
+        return closest ? { name: closest.name, distance: GeoService.formatDistance(closest.distance), ...describeStage(closest) } : null;
+    }
     const describeAlert = (alert) => ({
         alertId: alert.alertId,
         type: alert.type,
@@ -81,6 +87,7 @@ function createCenter({
         senderName: alert.senderName,
         location: { lat: alert.location.lat, lng: alert.location.lng, address: alert.location.address, isOld: Boolean(alert.location.oldSince) },
         responderCount: alert.responders.length,
+        closest: describeClosest(alert),
         handler: describeHandler(alert),
         isTest: Boolean(alert.testers),
         secondsAgo: secondsSince(alert.createdAt)
@@ -128,11 +135,18 @@ function createCenter({
 
     // Everyone who was alerted and is not helping. Their numbers are shown, and recorded, only when asked for.
     const ANSWERS = ['withdrew', 'seen', 'alerted', 'declined'];
-    const describeAsked = ({ recipients, responders, withdrawn }) => recipients
+    // They have not accepted, so this stays rough: whole kilometres, and nothing when their position is old
+    function describeRoughly(user, location) {
+        const isRecent = user?.currentLocation && Date.now() - user.currentLocation.timestamp < SHOW_LOCATIONS_FOR;
+        const { km } = isRecent ? GeoService.describeTrip(user.currentLocation, location) : { km: null };
+        if (km === null) return 'Distance unknown';
+        return km < 1 ? 'Less than 1 km away' : `About ${Math.round(km)} km away`;
+    }
+    const describeAsked = ({ recipients, responders, withdrawn, location }) => recipients
         .filter(({ phone }) => !responders.some(r => r.phone === phone))
         .map(({ userId, phone, notifiedAt, seenAt, declinedAt }) => {
             const user = users.get(phone);
-            const person = { id: userId, name: user?.name || 'Unknown', pausedUntil: user && isPaused(user) ? user.pausedUntil : null };
+            const person = { id: userId, name: user?.name || 'Unknown', distance: describeRoughly(user, location), pausedUntil: user && isPaused(user) ? user.pausedUntil : null };
             if (withdrawn.includes(phone)) return { ...person, answer: 'withdrew' };
             if (declinedAt) return { ...person, answer: 'declined', at: declinedAt };
             if (seenAt) return { ...person, answer: 'seen', at: seenAt };
@@ -149,8 +163,8 @@ function createCenter({
         responders: alert.responders.map(r => ({
             name: r.name,
             phone: r.phone,
-            status: r.status,
-            distance: r.distance == null ? 'Unknown' : `${r.distance.toFixed(1)} km`,
+            ...describeStage(r),
+            distance: r.distance == null ? 'Unknown' : GeoService.formatDistance(r.distance),
             eta: r.eta == null ? 'Unknown' : GeoService.formatDuration(r.eta),
             secondsAgo: secondsSince(r.updatedAt)
         })),

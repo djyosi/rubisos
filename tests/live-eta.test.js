@@ -81,17 +81,17 @@ test('the sender is told once when a helper is nearly there', async t => {
         } } }
     });
     await helper.moveTo(0.25);
-    await sender.locator('#toast', { hasText: 'Fred is almost there' }).waitFor();
+    await sender.locator('#toast', { hasText: 'Fred is nearby' }).waitFor();
     await helper.moveTo(0.1);
     await sender.waitForTimeout(500);
-    const pushes = server.log().split('\n').filter(line => line.startsWith(`PUSH ${endpoint}`) && line.includes('almost there'));
+    const pushes = server.log().split('\n').filter(line => line.startsWith(`PUSH ${endpoint}`) && line.includes('is nearby'));
     assert.equal(pushes.length, 1);
 });
 
 test('location sharing stops on arriving, on withdrawing and when the alert ends', async t => {
     const isSharing = page => page.evaluate(() => locationWatch !== null);
     for (const stop of [
-        helper => helper.click('#markArrivedBtn'),
+        async helper => { await helper.context().setGeolocation(kmNorth(0)); await helper.waitForTimeout(300); await helper.click('#markArrivedBtn'); },
         helper => helper.click('#withdrawBtn'),
         (helper, sender) => sender.click('#cancelAlertBtn')
     ]) {

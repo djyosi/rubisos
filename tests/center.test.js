@@ -244,10 +244,20 @@ test('on screen: a new alert sounds, shows on the map, and its details open', as
     await page.locator('#details', { hasText: 'Lee is coming' }).waitFor();
 
     // It is obvious who is on the way and who has arrived
-    await page.locator('#history li.coming', { hasText: 'On the way' }).waitFor();
+    const at = metres => ({ location: { lat: alertPlace.lat + metres / 111195, lng: alertPlace.lng, accuracy: 5 } });
+    const alertPlace = await page.evaluate(() => details.location);
+    await helper.send('update-location', at(1400));
+    await page.locator('#history li.coming', { hasText: 'On the way' }).filter({ hasText: '1.4 km from Kim' }).waitFor();
     if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/helper-coming.png` });
     await helper.send('mark-arrived', { alertId });
-    await page.locator('#history li.arrived', { hasText: 'ARRIVED' }).waitFor();
+    await page.locator('#history li.claimed', { hasText: 'NOT CONFIRMED' }).waitFor();
+    await card.filter({ hasText: 'Help is coming' }).waitFor(); // not 'has arrived'
+    if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/helper-claims.png` });
+    await card.filter({ hasText: 'Lee: 1.4 km away' }).waitFor();
+    await helper.send('update-location', at(20));
+    await page.locator('#history li.arrived', { hasText: 'ARRIVED' }).filter({ hasText: '20 m from Kim' }).waitFor();
+    await page.locator('#details', { hasText: 'Lee has arrived, confirmed by location' }).waitFor();
+    await card.filter({ hasText: 'Helper has arrived' }).waitFor();
     if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/helper-arrived.png` });
 
     await sender.send('cancel-alert', { alertId, reason: 'safe' });

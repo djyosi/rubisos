@@ -20,7 +20,9 @@ const EVENTS = {
     coming: e => `${e.name} is coming`,
     located: (e, name) => `The position of ${name} was corrected`,
     withdrew: e => `${e.name} can no longer come`,
-    arrived: e => `${e.name} has arrived`,
+    nearby: e => `${e.name} is nearby`,
+    'says-arrived': e => `${e.name} says they have arrived, not confirmed by location (${e.distance === 'Unknown' ? 'distance unknown' : `${e.distance} away`})`,
+    arrived: (e, name) => `${e.name} has arrived${{ location: ', confirmed by location', caller: `, confirmed by ${name}` }[e.by] || ''}`,
     asked: (e, name) => `${name} was asked whether they still need help`,
     unanswered: (e, name) => `${name} did not answer`,
     'still-needs-help': (e, name) => `${name} still needs help`,
@@ -244,6 +246,11 @@ function makeCard(alert) {
         make('strong', '', `${describeType(alert)}: ${alert.senderName}`),
         make('span', '', alert.location.address), age
     );
+    if (alert.closest) {
+        const { name, distance, status, isNear, saysArrived } = alert.closest;
+        const icon = status === 'arrived' ? '✅' : saysArrived ? '❔' : isNear ? '📍' : '🚗';
+        card.append(make('span', 'closest', `${icon} ${name}: ${distance} away`));
+    }
     if (alert.isTest) card.append(make('span', 'handler', '🧪 Test: only testers are alerted'));
     if (alert.handler) card.append(make('span', 'handler', describeHandler(alert.handler)));
     card.onclick = () => openAlert(alert.alertId);
@@ -325,10 +332,10 @@ const ANSWERS = {
 };
 
 // Someone who was alerted and is not helping
-function makeAsked({ id, name, answer, at, pausedUntil }) {
+function makeAsked({ id, name, answer, at, distance, pausedUntil }) {
     const item = make('li');
     item.dataset.id = id;
-    item.append(make('strong', '', name), make('div', 'muted', ANSWERS[answer](at && describeClock(at))));
+    item.append(make('strong', '', name), make('div', 'muted', ANSWERS[answer](at && describeClock(at))), make('div', 'muted', distance));
     if (pausedUntil) {
         const time = new Date(pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         item.append(make('div', '', `⏸️ Gets no alerts until ${time}`));
@@ -363,9 +370,15 @@ function drawDetails() {
     const helpers = make('ul');
     alert.responders.forEach(r => {
         const hasArrived = r.status === 'arrived';
-        const item = make('li', hasArrived ? 'helper arrived' : 'helper coming');
-        item.append(make('strong', '', r.name), make('div', 'state', hasArrived ? '✅ ARRIVED' : '🚗 On the way'));
-        if (!hasArrived) item.append(make('div', 'muted', `${r.distance} away, ETA ${r.eta}, updated ${describeAge(r.secondsAgo, detailsAt)}`));
+        let [stage, label] = ['coming', '🚗 On the way'];
+        if (hasArrived) [stage, label] = ['arrived', '✅ ARRIVED'];
+        else if (r.saysArrived) [stage, label] = ['claimed', '❔ Says they arrived, NOT CONFIRMED by location'];
+        else if (r.isNear) [stage, label] = ['near', '📍 NEARBY'];
+        const item = make('li', `helper ${stage}`);
+        const distance = r.distance === 'Unknown' ? 'Distance unknown' : `${r.distance} from ${alert.senderName}`;
+        const eta = hasArrived || r.saysArrived ? '' : `ETA ${r.eta}, `;
+        item.append(make('strong', '', r.name), make('div', 'state', label), make('div', 'distance', distance),
+            make('div', 'muted', `${eta}updated ${describeAge(r.secondsAgo, detailsAt)}`));
         item.append(makeCall(r.phone, `📞 ${r.phone}`));
         helpers.append(item);
     });

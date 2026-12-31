@@ -13,6 +13,7 @@ const { serveNamed } = require('./services/pages');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const { isAvailable } = require('./services/availability');
+const { checkArrival, NEARBY_KM } = require('./services/arrival');
 const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone, readToken, saveLogin, forgetLogin, readSavedLogin } = require('./services/auth');
 const { createWhatsApp, createReference, mayBeSamePhone } = require('./services/whatsapp');
@@ -125,7 +126,8 @@ function describeUser(user) {
 // An SOS goes to people within NEAR_KM first, and up to WIDE_KM if nobody says they are coming
 const NEAR_KM = 1;
 const WIDE_KM = 3;
-const ALMOST_THERE_KM = 0.3;
+// A helper who stays with the caller this long has arrived, also without saying so
+const ARRIVED_AFTER_MS = (Number(process.env.ARRIVED_AFTER_SECONDS) || 10) * 1000;
 const WIDEN_AFTER_MS = (Number(process.env.WIDEN_AFTER_SECONDS) || 60) * 1000;
 const ENOUGH_HELPERS = 3;
 // An alert never ends by itself. After this time its sender is asked whether they still need help,
@@ -564,31 +566,86 @@ function describeResponder(responder) {
         responderName: responder.name,
         responderPhone: responder.phone,
         eta: responder.eta == null ? 'Unknown' : GeoService.formatDuration(responder.eta),
-        distance: responder.distance == null ? 'Unknown' : `${responder.distance.toFixed(1)} km`,
+        distance: responder.distance == null ? 'Unknown' : GeoService.formatDistance(responder.distance),
         secondsAgo: Math.round((Date.now() - responder.updatedAt) / 1000),
         isArrivalSeen: Boolean(responder.isArrivalSeen),
-        status: responder.status
+        ...describeStage(responder)
     };
+}
+
+// 'arrived' only when the location, or the caller, confirms it. Until then the helper can be near, and can say
+// that they are there.
+function describeStage({ status, distance, saysArrivedAt }) {
+    const isComing = status === 'coming';
+    return { status, isNear: isComing && distance != null && distance <= NEARBY_KM, saysArrived: isComing && Boolean(saysArrivedAt) };
+}
+
+// Compares with where the caller's phone is now, unless it cannot tell exactly
+function checkLocation(alert, helper) {
+    const live = livePositions.get(alert);
+    const isGood = live && (live.accuracy === undefined || live.accuracy <= GOOD_ACCURACY);
+    return checkArrival(helper.currentLocation, isGood ? live : alert.location);
+}
+
+// by: 'location' or 'caller'
+function confirmArrival(alert, responder, by) {
+    responder.status = 'arrived';
+    responder.arrivedAt = new Date();
+    responder.isArrivalSeen = by === 'caller';
+    record(alert, 'arrived', { name: responder.name, by });
+
+    emitTo(alert.senderPhone, 'responder-arrived', { alertId: alert.alertId, ...describeResponder(responder) });
+    if (by !== 'caller') pushToCaller(alert, { title: `📍 ${responder.name} has arrived`, body: `Phone: ${responder.phone}` });
+    const helper = inMemoryUsers.get(responder.phone);
+    if (helper) emitTo(responder.phone, 'journey-moved', { journey: describeJourney(alert, helper), message: '' });
+    announceEnough(alert);
+    updateSender(alert);
+    console.log(`🎉 ${responder.userId} arrived at alert ${alert.alertId}, confirmed by ${by}`);
+}
+
+// A helper says that they have arrived, and their location does not confirm it
+function announceClaim(alert, responder) {
+    const { distance } = describeResponder(responder);
+    const where = distance === 'Unknown' ? 'We cannot see where they are' : `Their phone is ${distance} away`;
+    record(alert, 'says-arrived', { name: responder.name, distance });
+    emitTo(alert.senderPhone, 'responder-says-arrived', { alertId: alert.alertId, ...describeResponder(responder) });
+    pushToCaller(alert, { title: `❔ ${responder.name} says they have arrived`, body: `Not confirmed: ${where}. Phone: ${responder.phone}` });
+}
+
+// Someone who said that they have arrived is there once their location agrees. Someone who said nothing has to
+// stay a moment, as they may be passing by. A neighbour was close from the start, so only they can tell.
+function followArrival(alert, responder, helper) {
+    const { isThere, isClose } = checkLocation(alert, helper);
+    if (responder.saysArrivedAt && isThere) return confirmArrival(alert, responder, 'location');
+    if (!isClose || responder.startedClose) {
+        responder.closeSince = null;
+        return;
+    }
+    if (responder.closeSince && Date.now() - responder.closeSince >= ARRIVED_AFTER_MS) return confirmArrival(alert, responder, 'location');
+    responder.closeSince = responder.closeSince || Date.now();
 }
 
 // Tells the people this helper is on their way to how close they are now
 function shareProgress(helper) {
     inMemoryAlerts.forEach(alert => {
         const responder = alert.status === 'active' && alert.responders.find(r => r.phone === helper.phone);
-        if (!responder || responder.status !== 'coming') return;
+        if (!responder) return;
 
         const { km, eta } = GeoService.describeTrip(helper.currentLocation, alert.location);
         Object.assign(responder, { distance: km, eta: eta.minutes, location: helper.currentLocation, updatedAt: Date.now() });
 
-        const isAlmostThere = km <= ALMOST_THERE_KM && !responder.wasNear;
+        const isAlmostThere = responder.status === 'coming' && km <= NEARBY_KM && !responder.wasNear;
         if (isAlmostThere) responder.wasNear = true;
         const sender = inMemoryUsers.get(alert.senderPhone);
         if (sender?.socketId) {
             io.to(sender.socketId).emit('responder-progress', { alertId: alert.alertId, isAlmostThere, ...describeResponder(responder) });
         }
         if (isAlmostThere) {
-            pushToCaller(alert, { title: '🚗 Help is almost there', body: `${responder.name} is almost there.` });
+            record(alert, 'nearby', { name: responder.name });
+            pushToCaller(alert, { title: `📍 ${responder.name} is nearby`, body: `${GeoService.formatDistance(km)} away from you.` });
+            updateSender(alert);
         }
+        if (responder.status === 'coming') followArrival(alert, responder, helper);
     });
 }
 
@@ -619,7 +676,7 @@ function describeJourney(alert, helper) {
         senderPhone: alert.senderPhone,
         emergencyType: alert.type,
         description: alert.description,
-        status: alert.responders.find(r => r.phone === helper.phone).status,
+        ...describeStage(alert.responders.find(r => r.phone === helper.phone)),
         destination: alert.location,
         caller: describeCaller(alert),
         medical: describeMedical(alert),
@@ -835,7 +892,7 @@ app.use('/api/alerts', account.alerts);
 
 createCenter({
     app, io, auth, users: inMemoryUsers, alerts: inMemoryAlerts, sessions: centerSessions, log: centerLog,
-    endAlert, askForMore, updateSender, pushToCaller, cleanText, testMode
+    endAlert, askForMore, updateSender, pushToCaller, cleanText, describeStage, testMode
 });
 
 // ============ SOCKET.IO ============
@@ -1114,7 +1171,8 @@ io.on('connection', (socket) => {
                     eta: eta.minutes,
                     location: responder.currentLocation,
                     updatedAt: Date.now(),
-                    wasNear: km !== null && km <= ALMOST_THERE_KM, // so close already: no need to announce it
+                    wasNear: km !== null && km <= NEARBY_KM, // so close already: no need to announce it
+                    startedClose: km === null || km <= NEARBY_KM / 3,
                     status: 'coming'
                 });
                 record(alert, 'coming', { name: responder.name });
@@ -1213,26 +1271,38 @@ io.on('connection', (socket) => {
                 return;
             }
 
+            const helper = inMemoryUsers.get(responder.phone);
+            const location = cleanLocation(data.location);
+            if (location) helper.currentLocation = { ...location, timestamp: new Date() };
+            const trip = GeoService.describeTrip(helper.currentLocation, alert.location);
+            if (location) Object.assign(responder, { distance: trip.km, eta: trip.eta.minutes, location: helper.currentLocation, updatedAt: Date.now() });
+
+            const { isThere, reason } = checkLocation(alert, helper);
+            const isNews = !responder.saysArrivedAt;
             if (responder.status !== 'arrived') {
-                responder.status = 'arrived';
-                responder.arrivedAt = new Date();
-                record(alert, 'arrived', { name: responder.name });
-
-                const sender = inMemoryUsers.get(alert.senderPhone);
-                if (sender?.socketId) {
-                    io.to(sender.socketId).emit('responder-arrived', { alertId, ...describeResponder(responder) });
-                }
-                pushToCaller(alert, { title: `📍 ${responder.name} has arrived`, body: `Phone: ${responder.phone}` });
-                announceEnough(alert);
+                responder.saysArrivedAt = responder.saysArrivedAt || Date.now();
+                if (isThere) confirmArrival(alert, responder, 'location');
+                else if (isNews) announceClaim(alert, responder);
                 updateSender(alert);
-                console.log(`🎉 ${responder.userId} arrived at alert ${alertId}`);
             }
-
-            reply(ack, 'arrived-confirmed', { success: true, alertId });
+            const isConfirmed = responder.status === 'arrived';
+            reply(ack, 'arrived-confirmed', {
+                success: true, alertId, isConfirmed, reason: isConfirmed ? '' : reason, journey: describeJourney(alert, helper)
+            });
         } catch (error) {
             console.error('Mark arrived error:', error);
             reply(ack, 'response-error', { success: false, error: error.message });
         }
+    });
+
+    // The caller says that a helper is there, where the location cannot tell
+    socket.on('confirm-arrival', (data, ack) => {
+        const alert = inMemoryAlerts.get(data?.alertId);
+        const isOwn = Boolean(alert) && alert.senderPhone === socket.userPhone && alert.status === 'active';
+        const responder = isOwn && alert.responders.find(r => r.phone === data.phone);
+        const isClaimed = Boolean(responder) && (responder.status === 'arrived' || Boolean(responder.saysArrivedAt));
+        if (isClaimed && responder.status !== 'arrived') confirmArrival(alert, responder, 'caller');
+        if (typeof ack === 'function') ack({ success: isClaimed });
     });
 
     // The caller has read who is there
