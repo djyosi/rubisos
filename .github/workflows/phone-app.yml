@@ -3,6 +3,9 @@ on:
   push:
     paths: [phone-app/**, client/phone-app.js, .github/workflows/phone-app.yml]
   workflow_dispatch:
+concurrency:
+  group: phone-app-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

@@ -22,6 +22,9 @@ Some helpers do not want alerts while they sleep. To think through before buildi
 
 ## Next phase: App Store app
 
-- [ ] Install rubiSOS from the App Store as a real app
-- [ ] Location works in the background, so live positions and ETAs continue with the phone locked
+The iPhone app is in `phone-app/`, see its README.
+
+- [ ] Try it on a real iPhone, with the phone locked and with Waze open (free, from a Mac with Xcode)
+- [ ] Apple Developer account ($99 a year), for alerts in the app, TestFlight and the App Store
+- [ ] The same for Android
 - [ ] Find the caller at close range by pointing the phone, on iPhones that support it
