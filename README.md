@@ -116,7 +116,7 @@ See [ROADMAP.md](ROADMAP.md) for what is planned next.
 
 1. People within 1 km are alerted first.
 2. If nobody says they are coming within a minute, it goes to people within 3 km.
-   With nobody within 1 km, this happens immediately.
+   With fewer than 3 people within 1 km, this happens immediately.
 
 3. Once 3 people are coming, or someone has arrived, nobody else is asked and the other phones
    are told that enough people are helping. The caller can still ask for more help, and if
