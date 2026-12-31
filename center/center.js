@@ -362,9 +362,11 @@ function drawDetails() {
 
     const helpers = make('ul');
     alert.responders.forEach(r => {
-        const item = make('li');
-        const progress = r.status === 'arrived' ? 'arrived' : `${r.distance} away, ETA ${r.eta}, updated ${describeAge(r.secondsAgo, detailsAt)}`;
-        item.append(make('strong', '', r.name), make('div', 'muted', progress), makeCall(r.phone, `📞 ${r.phone}`));
+        const hasArrived = r.status === 'arrived';
+        const item = make('li', hasArrived ? 'helper arrived' : 'helper coming');
+        item.append(make('strong', '', r.name), make('div', 'state', hasArrived ? '✅ ARRIVED' : '🚗 On the way'));
+        if (!hasArrived) item.append(make('div', 'muted', `${r.distance} away, ETA ${r.eta}, updated ${describeAge(r.secondsAgo, detailsAt)}`));
+        item.append(makeCall(r.phone, `📞 ${r.phone}`));
         helpers.append(item);
     });
     alert.asked.forEach(person => helpers.append(makeAsked(person)));

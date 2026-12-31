@@ -242,6 +242,14 @@ test('on screen: a new alert sounds, shows on the map, and its details open', as
     await helper.send('respond-to-alert', { alertId });
     await card.filter({ hasText: 'Help is coming' }).waitFor();
     await page.locator('#details', { hasText: 'Lee is coming' }).waitFor();
+
+    // It is obvious who is on the way and who has arrived
+    await page.locator('#history li.coming', { hasText: 'On the way' }).waitFor();
+    if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/helper-coming.png` });
+    await helper.send('mark-arrived', { alertId });
+    await page.locator('#history li.arrived', { hasText: 'ARRIVED' }).waitFor();
+    if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/helper-arrived.png` });
+
     await sender.send('cancel-alert', { alertId, reason: 'safe' });
     await card.waitFor({ state: 'detached' });
     await page.locator('#details', { hasText: 'says they are safe' }).waitFor();
