@@ -5,6 +5,7 @@ const express = require('express');
 const GeoService = require('./services/geolocation');
 const APP_NAME = require('../client/app-name');
 const { serveNamed } = require('./services/pages');
+const { isPaused, isAvailable } = require('./services/availability');
 const { describeStatistics, isTimeZone, PERIODS } = require('./center-statistics');
 const { createSessions, readToken, isValidPhone } = require('./services/auth');
 
@@ -17,6 +18,7 @@ const MAX_ENDED = 20;
 const MAX_LOG = 200;
 const UPDATE_EVERY = 1000;
 const ASK_DISTANCES = [3, 10, 25]; // km
+const PAUSE_FOR = 8 * HOUR;
 const ASK_AGAIN_AFTER = 30 * 1000; // every time, helpers' phones ring
 const END_REASONS = ['safe', 'emergency-services', 'false-alarm', 'other'];
 const TEAM = `The ${APP_NAME} team`;
@@ -86,9 +88,9 @@ function createCenter({
         const senders = new Set(active.map(a => a.senderPhone));
         const helping = new Set(active.flatMap(a => a.responders.map(r => r.phone)));
         return Array.from(users.values())
-            .filter(({ phone, currentLocation, canReceiveAlerts }) => (
-                currentLocation && canReceiveAlerts !== false && !senders.has(phone)
-                && Date.now() - currentLocation.timestamp < SHOW_LOCATIONS_FOR
+            .filter(user => (
+                user.currentLocation && isAvailable(user) && !senders.has(user.phone)
+                && Date.now() - user.currentLocation.timestamp < SHOW_LOCATIONS_FOR
             ))
             .map(({ phone, name, isOnline, currentLocation: { lat, lng, timestamp } }) => {
                 const isHelping = helping.has(phone);
@@ -125,7 +127,8 @@ function createCenter({
     const describeAsked = ({ recipients, responders, withdrawn }) => recipients
         .filter(({ phone }) => !responders.some(r => r.phone === phone))
         .map(({ userId, phone, notifiedAt, seenAt, declinedAt }) => {
-            const person = { id: userId, name: users.get(phone)?.name || 'Unknown' };
+            const user = users.get(phone);
+            const person = { id: userId, name: user?.name || 'Unknown', pausedUntil: user && isPaused(user) ? user.pausedUntil : null };
             if (withdrawn.includes(phone)) return { ...person, answer: 'withdrew' };
             if (declinedAt) return { ...person, answer: 'declined', at: declinedAt };
             if (seenAt) return { ...person, answer: 'seen', at: seenAt };
@@ -245,6 +248,17 @@ function createCenter({
             record(operator, 'alerted more helpers for the alert', describeSubject(alert));
             updateSender(alert);
             return { count };
+        },
+
+        // Nobody asks this helper for a while, for example because they sleep. It ends by itself.
+        'pause-helper'(alert, operator, { helperId, isOn }) {
+            const helper = users.get(alert.recipients.find(r => r.userId === helperId)?.phone);
+            if (!helper) throw new Refusal('This person was not alerted');
+            if (isOn === true) helper.pausedUntil = Date.now() + PAUSE_FOR;
+            else delete helper.pausedUntil;
+            record(operator, isOn === true ? `paused alerts for ${helper.name} for 8 hours, in the alert` : `ended the pause of ${helper.name}, in the alert`,
+                describeSubject(alert));
+            return {};
         },
 
         'show-number'(alert, operator, { helperId }) {

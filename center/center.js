@@ -322,12 +322,18 @@ const ANSWERS = {
 };
 
 // Someone who was alerted and is not helping
-function makeAsked({ id, name, answer, at }) {
+function makeAsked({ id, name, answer, at, pausedUntil }) {
     const item = make('li');
     item.dataset.id = id;
     item.append(make('strong', '', name), make('div', 'muted', ANSWERS[answer](at && describeClock(at))));
+    if (pausedUntil) {
+        const time = new Date(pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        item.append(make('div', '', `⏸️ Gets no alerts until ${time}`));
+    }
+    const pause = make('button', 'small', pausedUntil ? 'Alert them again' : 'Pause alerts for 8 hours');
+    pause.onclick = () => act('pause-helper', { helperId: id, isOn: !pausedUntil }, () => '');
     if (numbers.has(id)) {
-        item.append(makeCall(numbers.get(id), `📞 ${numbers.get(id)}`));
+        item.append(makeCall(numbers.get(id), `📞 ${numbers.get(id)}`), make('br'), pause);
         return item;
     }
     const show = make('button', 'small', 'Show number');
@@ -337,7 +343,7 @@ function makeAsked({ id, name, answer, at }) {
         numbers.set(id, phone);
         drawDetails();
     };
-    item.append(show);
+    item.append(show, ' ', pause);
     return item;
 }
 

@@ -12,6 +12,7 @@ const APP_NAME = require('../client/app-name');
 const { serveNamed } = require('./services/pages');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
+const { isAvailable } = require('./services/availability');
 const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone, readToken, saveLogin, forgetLogin, readSavedLogin } = require('./services/auth');
 const { createWhatsApp, createReference, mayBeSamePhone } = require('./services/whatsapp');
@@ -110,7 +111,7 @@ function describeUser(user) {
         email: user.email || '',
         medicalNotes: user.medicalNotes || '',
         emergencyContact: user.emergencyContact || { name: '', phone: '' },
-        canReceiveAlerts: user.canReceiveAlerts !== false,
+        canReceiveAlerts: isAvailable(user),
         pushEnabled: user.pushEnabled !== false,
         alertTypes: user.alertTypes || Object.keys(ALERT_TYPES),
         shareMedical: Boolean(user.shareMedical),
@@ -170,7 +171,7 @@ function lookUpAddress(alert) {
         alert.streetAddress = found;
         notifyHelpers(alert, 'alert-address', { alertId: alert.alertId, address: found });
         if (!needsHelpers(alert)) return;
-        new Set(alert.recipients.map(r => r.phone)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
+        new Set(alert.recipients.map(r => r.phone).filter(wantsNews)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
             title: '🆘 SOS alert', body: describeNeed(alert), alertId: alert.alertId
         }));
     });
@@ -226,7 +227,7 @@ function alertHelpers(alert, wantedKm) {
     inMemoryUsers.forEach((user, phone) => {
         const reachable = user.isOnline || push.canPush(user);
         const alreadyAlerted = alert.recipients.some(r => r.phone === phone);
-        if (phone === alert.senderPhone || alreadyAlerted || !reachable || user.canReceiveAlerts === false) return;
+        if (phone === alert.senderPhone || alreadyAlerted || !reachable || !isAvailable(user)) return;
         if (user.alertTypes && !user.alertTypes.includes(alert.type)) return;
 
         // Helpers whose location is unknown may be close, so they are included in the wider group
@@ -307,7 +308,7 @@ function findNearby(user) {
     if (!user.currentLocation) return [];
     return Array.from(inMemoryUsers.values()).filter(other => {
         const isReachable = other.isOnline || push.canPush(other);
-        if (other === user || !isReachable || other.canReceiveAlerts === false) return false;
+        if (other === user || !isReachable || !isAvailable(other)) return false;
         const { km } = GeoService.describeTrip(other.currentLocation, user.currentLocation);
         return km !== null && km <= WIDE_KM;
     });
@@ -336,10 +337,13 @@ function emitTo(phone, event, payload) {
     if (user?.socketId) io.to(user.socketId).emit(event, payload);
 }
 
+// Whether an alerted person still wants to hear about it
+const wantsNews = (phone) => inMemoryUsers.has(phone) && isAvailable(inMemoryUsers.get(phone));
+
 // People who were alerted and have not said whether they come
 function findUndecided(alert) {
     return [...new Set(alert.recipients.map(r => r.phone))]
-        .filter(phone => !alert.withdrawn.includes(phone) && !alert.responders.some(r => r.phone === phone));
+        .filter(phone => wantsNews(phone) && !alert.withdrawn.includes(phone) && !alert.responders.some(r => r.phone === phone));
 }
 
 // Once enough people are helping, the others can put their phones away
@@ -523,6 +527,7 @@ function endAlert(alert, end) {
     new Set(alert.recipients.map(r => r.phone)).forEach(phone => {
         if (alert.responders.some(r => r.phone === phone)) return;
         emitTo(phone, 'alert-cancelled', { alertId: alert.alertId });
+        if (!wantsNews(phone)) return;
         push.pushTo(inMemoryUsers.get(phone), {
             title: 'The alert is over', body: `${alert.senderName} no longer needs help.`, alertId: alert.alertId
         });
@@ -631,6 +636,7 @@ function findJourney(helper) {
 
 // The latest alert still waiting for this helper's answer
 function findPendingAlert(helper) {
+    if (!isAvailable(helper)) return undefined;
     return Array.from(inMemoryAlerts.values())
         .filter(a => needsHelpers(a)
             && a.recipients.some(r => r.phone === helper.phone)

@@ -3,6 +3,7 @@
 const express = require('express');
 const ALERT_TYPES = require('../../client/alert-types');
 const GeoService = require('../services/geolocation');
+const { isPaused } = require('../services/availability');
 
 function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanText }) {
     const userRoutes = express.Router();
@@ -25,7 +26,12 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, cleanTex
             || (Array.isArray(alertTypes) && alertTypes.every(type => typeof type === 'string' && Object.hasOwn(ALERT_TYPES, type)));
         if (!isSwitch(canReceiveAlerts) || !isSwitch(pushEnabled) || !areTypes) return refuse(res, 400, 'These settings are not valid');
 
-        if (canReceiveAlerts !== undefined) req.user.canReceiveAlerts = canReceiveAlerts;
+        // During a break given by the emergency center the switch shows "off". Saving that changes nothing,
+        // so the break still ends by itself. Switching it on ends the break.
+        if (canReceiveAlerts !== undefined && (canReceiveAlerts || !isPaused(req.user))) {
+            req.user.canReceiveAlerts = canReceiveAlerts;
+            delete req.user.pausedUntil;
+        }
         if (pushEnabled !== undefined) req.user.pushEnabled = pushEnabled;
         if (alertTypes !== undefined) req.user.alertTypes = [...new Set(alertTypes)];
         res.json({ success: true, user: describeUser(req.user) });

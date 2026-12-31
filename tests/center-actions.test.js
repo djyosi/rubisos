@@ -148,6 +148,55 @@ test('the center sees by name who was alerted, who saw it and who cannot help, a
     assert.doesNotMatch(JSON.stringify([sender.got, dov.got]), /seenAt|declinedAt|Cleo/);
 });
 
+test('a paused helper gets nothing until they switch themselves on again or the pause is over', async t => {
+    const here = nextPlace();
+    const [sender, helper, other] = await Promise.all(['Pia', 'Guy', 'Ron'].map(name => connect(t, name, here)));
+    const endpoint = 'https://web.push.apple.com/paused';
+    const keys = { p256dh: crypto.createECDH('prime256v1').generateKeys('base64url'), auth: crypto.randomBytes(16).toString('base64url') };
+    await server.request('POST', '/api/users/push-subscription', { token: helper.token, body: { subscription: { endpoint, keys } } });
+    const pushes = () => server.log().split('\n').filter(l => l.startsWith(`PUSH ${endpoint}`)).length;
+    const alerts = () => helper.got.filter(e => e.event === 'incoming-alert').length;
+    const settings = body => server.request('PATCH', '/api/users/settings', { token: helper.token, body });
+
+    const desk = await operate(t);
+    const first = await sos(sender, here);
+    desk.socket.emit('open-alert', { alertId: first });
+    const { id } = await desk.until('details', d => d.alertId === first && d.asked.find(p => p.name === 'Guy'));
+    assert.equal((await desk.act('pause-helper', { alertId: first, helperId: 'x', isOn: true })).success, false);
+    assert.equal((await desk.act('pause-helper', { alertId: first, helperId: id, isOn: true })).success, true);
+    const { pausedUntil } = await desk.until('details', d => d.asked.find(p => p.name === 'Guy' && p.pausedUntil));
+    assert.ok(Math.abs(pausedUntil - Date.now() - 8 * 60 * 60 * 1000) < 10000);
+    await wait(200);
+    const [pushed, alerted] = [pushes(), alerts()];
+
+    // Neither the alert that goes on, nor its end, nor a new one, nor the center asking further away
+    await desk.act('ask-more', { alertId: first, radiusKm: 25 });
+    await sender.send('cancel-alert', { alertId: first, reason: 'safe' });
+    const second = await sos(sender, here);
+    await desk.act('ask-more', { alertId: second, radiusKm: 25 });
+    await until(() => other.last('incoming-alert')?.alertId === second);
+    assert.equal((await helper.send('register', { location: here })).pendingAlert, null);
+    await wait(300);
+    assert.deepEqual([pushes(), alerts()], [pushed, alerted]);
+
+    // Their own app shows it as "not available". Saving that does not make it last.
+    assert.equal((await settings({ canReceiveAlerts: false, pushEnabled: true })).data.user.canReceiveAlerts, false);
+    desk.socket.emit('open-alert', { alertId: first });
+    await desk.until('details', d => d.alertId === first && d.asked.find(p => p.name === 'Guy' && p.pausedUntil === pausedUntil));
+    assert.equal((await settings({ canReceiveAlerts: true })).data.user.canReceiveAlerts, true);
+    await sender.send('cancel-alert', { alertId: second, reason: 'safe' });
+    const third = await sos(sender, here);
+    await until(() => helper.last('incoming-alert')?.alertId === third);
+});
+
+test('the pause is over by itself, and does not switch on someone who is not available', () => {
+    const { isAvailable } = require('../server/services/availability');
+    assert.equal(isAvailable({ pausedUntil: 1000 }, 999), false);
+    assert.equal(isAvailable({ pausedUntil: 1000 }, 1000), true);
+    assert.equal(isAvailable({ canReceiveAlerts: false, pausedUntil: 1000 }, 1000), false);
+    assert.equal(isAvailable({}), true);
+});
+
 test('notes are kept for the center, and the phone app never gets them', async t => {
     const here = nextPlace();
     const [sender, helper] = await Promise.all([connect(t, 'Cat', here), connect(t, 'Dan', here)]);
@@ -407,7 +456,11 @@ test('on screen: an alert counts as seen only when it is in front of someone', a
     assert.equal((await page.textContent('#details')).includes(phone), false);
     await row.locator('button', { hasText: 'Show number' }).click();
     await page.locator(`#history a[href="tel:${phone}"]`).waitFor();
-    await shoot(page, 'who-saw');
+    await row.locator('button', { hasText: 'Pause alerts for 8 hours' }).click();
+    await row.filter({ hasText: 'Gets no alerts until' }).waitFor();
+    await shoot(page, 'paused');
+    await row.locator('button', { hasText: 'Alert them again' }).click();
+    await row.filter({ hasNotText: 'Gets no alerts until' }).waitFor();
     await helper.click('#declineAlertBtn');
     await row.filter({ hasText: "Can't help" }).waitFor();
     assert.equal(page.problem, undefined);
