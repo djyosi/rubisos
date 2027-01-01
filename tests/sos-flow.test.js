@@ -30,7 +30,7 @@ afterEach(async () => {
     await Promise.all(contexts.map(c => c.close()));
     contexts = [];
     // The next test counts who is online, so wait until the server has seen everyone leave
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 200; i++) {
         if ((await server.request('GET', '/api/health')).data.onlineUsers === 0) break;
         await new Promise(r => setTimeout(r, 50));
     }

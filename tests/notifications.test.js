@@ -313,7 +313,8 @@ test('a helper who can no longer come tells the sender, and others are asked at 
     await sender.locator('#toast', { hasText: /Uri can no longer come. Nobody else is coming yet: \d+ more helpers? alerted/ }).waitFor();
     assert.match(pushesTo(endpoint).at(-1).body, /Uri can no longer come/);
     await further.locator('#incomingAlertModal.active').waitFor();
-    assert.equal(await helper.locator('#navigationModal.active').count(), 0);
+    // The others can hear it before the helper's own phone gets its answer
+    await helper.locator('#navigationModal.active').waitFor({ state: 'detached' });
 
     await helper.reload(); // they said no: do not alarm them again
     await helper.locator('#connectionBar.connected').waitFor({ state: 'attached' });
