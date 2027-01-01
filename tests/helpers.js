@@ -24,6 +24,7 @@ async function startServer(env = {}) {
             PORT: port,
             AUTH_CODES_PER_IP: 1000, // every test user shares one address
             WIDEN_AFTER_SECONDS: 600, // or an alert left by one test pops up in a later one
+            SLEEP_DEFAULT: 'off', // or the tests would behave differently at night
             GEOCODER_URL: 'http://127.0.0.1:1', // tests never call the real map service
             ...env
         },

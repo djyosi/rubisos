@@ -6,7 +6,8 @@ const GeoService = require('./services/geolocation');
 const serverLog = require('./services/log'); // log is the list of who looked
 const APP_NAME = require('../client/app-name');
 const { serveNamed } = require('./services/pages');
-const { isPaused, isAvailable } = require('./services/availability');
+const { isPaused, isAvailable, PAUSE_FOR } = require('./services/availability');
+const { isAsleep } = require('./services/sleep');
 const { describeStatistics, isTimeZone, PERIODS } = require('./center-statistics');
 const { MAX_TESTERS } = require('./center-test-mode');
 const { createSessions, readToken, isValidPhone } = require('./services/auth');
@@ -20,7 +21,6 @@ const MAX_ENDED = 20;
 const MAX_LOG = 200;
 const UPDATE_EVERY = 1000;
 const ASK_DISTANCES = [3, 10, 25]; // km
-const PAUSE_FOR = 8 * HOUR;
 const ASK_AGAIN_AFTER = 30 * 1000; // every time, helpers' phones ring
 const END_REASONS = ['safe', 'emergency-services', 'false-alarm', 'other'];
 const TEAM = `The ${APP_NAME} team`;
@@ -147,9 +147,13 @@ function createCenter({
     }
     const describeAsked = ({ recipients, responders, withdrawn, location }) => recipients
         .filter(({ phone }) => !responders.some(r => r.phone === phone))
-        .map(({ userId, phone, notifiedAt, seenAt, declinedAt }) => {
+        .map(({ userId, phone, notifiedAt, seenAt, declinedAt, isWoken }) => {
             const user = users.get(phone);
-            const person = { id: userId, name: user?.name || 'Unknown', distance: describeRoughly(user, location), pausedUntil: user && isPaused(user) ? user.pausedUntil : null };
+            const person = {
+                id: userId, name: user?.name || 'Unknown', distance: describeRoughly(user, location),
+                pausedUntil: user && isPaused(user) ? user.pausedUntil : null,
+                isAsleep: Boolean(user && isAsleep(user)), isWoken: Boolean(isWoken)
+            };
             if (withdrawn.includes(phone)) return { ...person, answer: 'withdrew' };
             if (declinedAt) return { ...person, answer: 'declined', at: declinedAt };
             if (seenAt) return { ...person, answer: 'seen', at: seenAt };
