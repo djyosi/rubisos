@@ -123,6 +123,22 @@ test('an SOS in progress carries on after a restart: it still widens, and can be
     await sender.locator('#toast', { hasText: 'Alert cancelled' }).waitFor();
 });
 
+test('someone who is asked late, because the server was asleep, still gets the whole time to answer', async t => {
+    const page = await login(t, '+447700100015', 'Sleepy', 500);
+    await sendSOS(page);
+    await server.stopAndWait();
+    await database.query("UPDATE rubisos_records SET data = jsonb_set(data, '{expiresAt}', '\"2026-01-01T00:00:00Z\"') WHERE data->>'senderName' = 'Sleepy' AND kind = 'alerts'");
+    server = await startServer({ ...env, PORT: server.port });
+
+    for (let i = 0; i < 100 && !/SOS asked/.test(server.log()); i++) await page.waitForTimeout(100);
+    assert.match(server.log(), /SOS asked/);
+    assert.match(server.log(), /WARN .*SOS check is late/);
+    await page.waitForTimeout(4000);
+    assert.doesNotMatch(server.log(), /SOS unanswered/);
+    await page.click('#cancelAlertBtn');
+    await page.locator('#toast', { hasText: 'Alert cancelled' }).waitFor();
+});
+
 test('an account made on the old version while the new one starts is not lost', async () => {
     const next = await startServer({ ...env, STORAGE_REFRESH_MS: 300 });
     try {

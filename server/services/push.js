@@ -1,6 +1,7 @@
 // services/push.js - Push messages, which arrive even when the app is closed
 const webpush = require('web-push');
 const applePush = require('./apple-push');
+const log = require('./log');
 
 const createKeys = webpush.generateVAPIDKeys;
 
@@ -45,8 +46,15 @@ function removeSession(user, sessionId) {
 
 // message: { title, body, alertId, isSilent }. Never rejects, and never delays the caller.
 function pushTo(user, message) {
-    if (!canPush(user)) return;
+    // The symbol in the title tells which message it was, without the names in it
+    const about = { user: log.describeId(user?.id), sos: message.alertId && log.describeId(message.alertId), message: message.title.split(' ')[0] };
+    if (!canPush(user)) {
+        log.info('📲 no push', { ...about, why: user?.pushEnabled === false ? 'switched off' : 'no device' });
+        return;
+    }
     user.pushDevices.forEach(async (device) => {
+        const to = device.appleToken ? 'iphone-app' : new URL(device.subscription.endpoint).hostname;
+        const startedAt = Date.now();
         try {
             if (device.appleToken) await applePush.send(device.appleToken, message);
             else await webpush.sendNotification(device.subscription, JSON.stringify(message), {
@@ -54,9 +62,12 @@ function pushTo(user, message) {
                 // A phone that was off gets only the latest message about an alert, not all of them
                 ...(message.alertId && { topic: message.alertId.replaceAll('-', '') })
             });
+            log.info('📲 push accepted', { ...about, to, ms: Date.now() - startedAt });
         } catch (error) {
-            console.error('Push failed:', error.statusCode || '', error.message);
-            if (error.isGone || error.statusCode === 404 || error.statusCode === 410) {
+            const isGone = Boolean(error.isGone) || error.statusCode === 404 || error.statusCode === 410;
+            if (!isGone) log.error('📲 push failed', error, { ...about, to, status: error.statusCode, reason: error.body });
+            if (isGone) {
+                log.warn('📲 push failed, device removed', { ...about, to, why: 'the app or its permission is gone' });
                 user.pushDevices = user.pushDevices.filter(d => d !== device);
             }
         }

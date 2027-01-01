@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const GeoService = require('./services/geolocation');
+const serverLog = require('./services/log'); // log is the list of who looked
 const APP_NAME = require('../client/app-name');
 const { serveNamed } = require('./services/pages');
 const { isPaused, isAvailable, PAUSE_FOR } = require('./services/availability');
@@ -60,6 +61,8 @@ function createCenter({
     const record = (operator, action, details = {}) => (
         log.set(crypto.randomUUID(), { at: Date.now(), operator, action, ...details })
     );
+
+    const describeOperator = (phone) => serverLog.describeId(users.get(phone)?.id);
 
     // ---- What operators see ----
 
@@ -196,11 +199,13 @@ function createCenter({
         const isCodeRight = auth.checkCode(phone, code);
         const isPasswordRight = isSameText(given, password);
         if (!isCodeRight || !isPasswordRight || !operators.includes(phone)) {
+            serverLog.warn('🖥️ center login refused', { operator: describeOperator(phone), codeRight: isCodeRight, passwordRight: isPasswordRight, isOperator: operators.includes(phone) });
             return res.status(401).json({ success: false, error: 'Something is not right. Ask for a new code and try again.' });
         }
         logins.removeExpired();
         const token = logins.start(phone);
         record(phone, 'login');
+        serverLog.info('🖥️ center login', { operator: describeOperator(phone) });
         res.json({ success: true, token });
     });
 
@@ -248,6 +253,7 @@ function createCenter({
         const { isOn, testerIds } = req.body || {};
         if (isOn === false) {
             testMode.switchOff();
+            serverLog.info('🖥️ test mode off', { operator: describeOperator(req.session.phone) });
             record(req.session.phone, 'switched the test mode off');
             return res.json({ success: true });
         }
@@ -257,6 +263,7 @@ function createCenter({
             return res.status(400).json({ success: false, error: 'Choose at least two testers: one to send and one to receive' });
         }
         testMode.switchOn(testers.map(({ phone }) => phone), req.session.phone);
+        serverLog.info('🖥️ test mode on', { operator: describeOperator(req.session.phone), testers: testers.length });
         record(req.session.phone, `switched the test mode on for ${testers.map(({ name }) => name).join(', ')}`);
         res.json({ success: true });
     });
@@ -363,14 +370,18 @@ function createCenter({
 
     function act(socket, action, data, ack) {
         const answer = (result) => { if (typeof ack === 'function') ack(result); };
+        const about = { action, sos: serverLog.describeId(data?.alertId), operator: describeOperator(socket.data.phone) };
         try {
             if (!getSession(socket.data.token)) throw new Refusal('Please log in again');
             const alert = alerts.get(data?.alertId);
             if (!alert) throw new Refusal('Alert not found');
-            answer({ success: true, ...ACTIONS[action](alert, socket.data.phone, data) });
+            const result = ACTIONS[action](alert, socket.data.phone, data);
+            serverLog.info('🖥️ center action', { ...about, count: result.count });
+            answer({ success: true, ...result });
             sendDetails(socket);
         } catch (error) {
-            if (!(error instanceof Refusal)) console.error(`Center action ${action} failed:`, error);
+            if (error instanceof Refusal) serverLog.warn('🖥️ center action refused', about);
+            else serverLog.error('Center action failed', error, about);
             answer({ success: false, error: error instanceof Refusal ? error.message : 'Something went wrong. Please try again.' });
         }
     }
@@ -381,7 +392,10 @@ function createCenter({
     center.use((socket, next) => {
         const token = socket.handshake.auth?.token;
         const session = getSession(token);
-        if (!session) return next(new Error('unauthorized'));
+        if (!session) {
+            serverLog.warn('🖥️ center connection refused', { why: 'not logged in' });
+            return next(new Error('unauthorized'));
+        }
         Object.assign(socket.data, { token, phone: session.phone });
         socket.join(`session:${session.id}`);
         next();
@@ -403,6 +417,9 @@ function createCenter({
     }
 
     center.on('connection', socket => {
+        const operator = describeOperator(socket.data.phone);
+        serverLog.info('🖥️ center connected', { operator });
+        socket.on('disconnect', why => serverLog.info('🖥️ center disconnected', { operator, why }));
         socket.emit('me', { phone: socket.data.phone });
         send(socket, 'overview', describeOverview());
         Object.keys(ACTIONS).forEach(action => socket.on(action, (data, ack) => act(socket, action, data, ack)));
@@ -427,7 +444,7 @@ function createCenter({
                 sendDetails(socket);
             });
         } catch (error) {
-            console.error('Center update error:', error); // the phone app must go on
+            serverLog.error('Center update failed', error); // the phone app must go on
         }
     }, UPDATE_EVERY).unref();
 }

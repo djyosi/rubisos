@@ -28,10 +28,11 @@ async function startServer(env = {}) {
             GEOCODER_URL: 'http://127.0.0.1:1', // tests never call the real map service
             ...env
         },
-        stdio: ['ignore', 'pipe', 'inherit']
+        stdio: ['ignore', 'pipe', 'pipe']
     });
     let log = '';
     child.stdout.on('data', chunk => { log += chunk; });
+    child.stderr.on('data', chunk => { log += chunk; process.stderr.write(chunk); });
 
     let exited = false;
     child.once('exit', () => { exited = true; });

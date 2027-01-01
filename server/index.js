@@ -3,16 +3,19 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const path = require('path');
+const log = require('./services/log');
 
 // Services
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
 const APP_NAME = require('../client/app-name');
-const { serveNamed } = require('./services/pages');
+const { serveNamed, protectPages } = require('./services/pages');
+const { deleteAccount, findReasonToStay } = require('./services/delete-account');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const applePush = require('./services/apple-push');
+const { createClientLog } = require('./services/client-log');
 const { isAvailable, isPaused } = require('./services/availability');
 const { isTimeZone, sleepOf, isAsleep, canWake } = require('./services/sleep');
 const { checkArrival, NEARBY_KM } = require('./services/arrival');
@@ -27,6 +30,7 @@ const createAccountRoutes = require('./routes/account');
 const createCenter = require('./center');
 const { createTestMode } = require('./center-test-mode');
 
+const { describeId } = log;
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -39,7 +43,21 @@ const io = new Server(server, {
 app.set('trust proxy', 1); // the hosting provider's proxy adds the caller's address
 
 // Middleware
+app.use(protectPages);
 app.use(cors());
+const SLOW_MS = 2000;
+app.use('/api', (req, res, next) => {
+    const startedAt = Date.now();
+    res.on('finish', () => {
+        const ms = Date.now() - startedAt;
+        // Everyone who is not logged in yet gets this answer
+        const isFirstVisit = req.originalUrl === '/api/auth/resume' && !readToken(req) && !readSavedLogin(req);
+        if ((res.statusCode < 400 && ms < SLOW_MS) || isFirstVisit) return;
+        const fields = { request: `${req.method} ${req.originalUrl.split('?')[0]}`, status: res.statusCode, ms, user: req.session && describeWho(req.session.phone) };
+        log.warn(res.statusCode < 400 ? '🐢 slow request' : '🌐 request failed', fields);
+    });
+    next();
+});
 // Before the JSON parser: the signature is about the exact bytes that were sent
 const whatsapp = createWhatsApp();
 app.use('/api/whatsapp/webhook', whatsapp.createWebhook(message => answerLogin(message)));
@@ -52,6 +70,14 @@ const inMemoryUsers = new Map();
 const inMemoryAlerts = new Map();
 const activeSockets = new Map();
 const sessions = new Map();
+
+// For the log: the account, or for a phone without one a name that only lasts until the server restarts
+const WHO_KEY = crypto.randomBytes(16);
+function describeWho(phone) {
+    const user = inMemoryUsers.get(phone);
+    return user ? describeId(user.id) : `new-${crypto.createHmac('sha256', WHO_KEY).update(String(phone)).digest('hex').slice(0, 6)}`;
+}
+
 const settings = new Map(); // 'pushKeys' -> the key pair for push messages
 
 const testMode = createTestMode({ settings, users: inMemoryUsers });
@@ -87,7 +113,7 @@ const APP_VERSION = process.env.APP_VERSION || readVersion();
 function readVersion() {
     const folder = path.join(__dirname, '../client');
     const hash = crypto.createHash('sha256');
-    fs.readdirSync(folder).filter(name => /\.(html|js)$/.test(name)).sort()
+    fs.readdirSync(folder).filter(name => /\.(html|js|css)$/.test(name)).sort()
         .forEach(name => hash.update(fs.readFileSync(path.join(folder, name))));
     return hash.digest('hex').slice(0, 12);
 }
@@ -234,16 +260,26 @@ function correctLocation(alert, position) {
 }
 
 // Keeps what happened to an alert and when, for the emergency center and for statistics
-const record = (alert, type, details = {}) => alert.timeline.push({ type, at: Date.now(), ...details });
-
-// Whether an SOS may reach this person now. Says nothing about how far they are, or whether they sleep.
-function canAsk(alert, user) {
-    const isReachable = user.isOnline || push.canPush(user);
-    const isAsked = alert.recipients.some(r => r.phone === user.phone);
-    return user.phone !== alert.senderPhone && !isAsked && isReachable && isAvailable(user)
-        && (!alert.testers || alert.testers.includes(user.phone))
-        && (!user.alertTypes || user.alertTypes.includes(alert.type));
+// person: whom it is about, by account id. Names and texts stay out of the log.
+function record(alert, type, details = {}, person = undefined) {
+    alert.timeline.push({ type, at: Date.now(), ...details });
+    const { count, distance, why, by } = details;
+    log.info(`🚨 SOS ${type}`, {
+        sos: describeId(alert.alertId), user: person && describeId(person), count, distance, why,
+        by: ['location', 'caller'].includes(by) ? by : undefined // otherwise the name of an operator
+    });
 }
+
+// Why an SOS cannot go to this person now, or null. Says nothing about how far they are, or whether they sleep.
+function findProblem(alert, user) {
+    if (user.phone === alert.senderPhone || alert.recipients.some(r => r.phone === user.phone)) return 'asked';
+    if (!user.isOnline && !push.canPush(user)) return 'offline';
+    if (!isAvailable(user)) return isPaused(user) ? 'paused' : 'switchedOff';
+    if (alert.testers && !alert.testers.includes(user.phone)) return 'notTester';
+    if (user.alertTypes && !user.alertTypes.includes(alert.type)) return 'otherTypes';
+    return null;
+}
+const canAsk = (alert, user) => findProblem(alert, user) === null;
 
 function askHelper(alert, user, { isQuiet = false, isWoken = false } = {}) {
     const { km, distance } = GeoService.describeTrip(user.currentLocation, alert.location);
@@ -264,6 +300,10 @@ function askHelper(alert, user, { isQuiet = false, isWoken = false } = {}) {
         ...(isWoken && { isWoken })
     });
     alert.totalNotified = alert.recipients.length;
+    log.info('🙋 helper asked', {
+        sos: describeId(alert.alertId), user: describeId(user.id), appOpen: Boolean(user.socketId),
+        devices: push.canPush(user) ? user.pushDevices.length : 0, woken: isWoken || undefined, quiet: isQuiet || undefined
+    });
 }
 
 // Alerts everyone within this distance who is awake and was not alerted before. Returns how many that was.
@@ -272,14 +312,21 @@ function alertHelpers(alert, wantedKm, { isQuiet = false } = {}) {
     const radiusKm = Math.max(wantedKm, alert.radiusKm || 0);
     alert.radiusKm = radiusKm;
     const before = alert.recipients.length;
+    const sos = describeId(alert.alertId);
+    const skipped = {}; // why others were not asked -> how many
+    const skip = (why) => { skipped[why] = (skipped[why] || 0) + 1; };
 
     inMemoryUsers.forEach(user => {
-        if (!canAsk(alert, user) || isAsleep(user)) return;
+        const problem = findProblem(alert, user);
+        if (problem === 'asked') return;
+        if (problem) return skip(problem);
+        if (isAsleep(user)) return skip('asleep');
         // Helpers whose location is unknown may be close, so they are included in the wider group
         const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
-        if (km === null ? radiusKm < WIDE_KM : km > radiusKm) return;
+        if (km === null ? radiusKm < WIDE_KM : km > radiusKm) return skip(km === null ? 'noLocation' : 'tooFar');
         askHelper(alert, user, { isQuiet });
     });
+    log.info('🚨 SOS search for helpers', { sos, radiusKm, asked: alert.recipients.length - before, ...skipped });
     return alert.recipients.length - before;
 }
 
@@ -310,7 +357,6 @@ function wakeMore(alert) {
         user.wokenAt = Date.now();
     });
     record(alert, 'woken', { count: closest.length });
-    console.log(`🌙 SOS ${alert.alertId}: ${closest.length} sleeping users woken`);
     alert.wakeAt = Date.now() + WIDEN_AFTER_MS;
     scheduleWaking(alert);
     return closest.length;
@@ -376,7 +422,6 @@ function widenAlert(alert) {
     if (alert.status !== 'active' || alert.responders.length > 0 || alert.radiusKm >= WIDE_KM) return;
     const added = alertHelpers(alert, WIDE_KM);
     record(alert, 'widened', { count: added });
-    console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${added} more users`);
     const helpersNotified = added + startWaking(alert, true);
     emitTo(alert.senderPhone, 'alert-widened', { alertId: alert.alertId, helpersNotified });
     updateSender(alert);
@@ -402,8 +447,12 @@ function countNearby(user) {
 // The numbers on the home screen
 function describeStats(user) {
     const alerts = Array.from(inMemoryAlerts.values());
+    const nearby = findNearby(user);
     return {
         ...countNearby(user),
+        // How far, for the picture around the SOS button, but not who or where
+        nearbyKm: nearby.map(other => GeoService.describeTrip(other.currentLocation, user.currentLocation).km)
+            .sort((a, b) => a - b).slice(0, 30).map(km => Number(km.toFixed(1))),
         activeAlerts: alerts.filter(a => a.status === 'active' && canSeeAlert(a, user)).length,
         helped: alerts.filter(a => a.responders.some(r => r.phone === user.phone && r.status === 'arrived')).length
     };
@@ -455,6 +504,7 @@ function askEveryone(alert, radiusKm = WIDE_KM, { isQuiet = false } = {}) {
         push.pushTo(helper, { title: '🆘 Help is still needed', body: describeNeed(alert), alertId: alert.alertId, isSilent });
     });
     alert.toldEnough = false;
+    log.info('🚨 SOS asked again', { sos: describeId(alert.alertId), count: undecided.length });
     const added = alertHelpers(alert, radiusKm, { isQuiet });
     if (isQuiet) return undecided.length + added;
     const isAnyoneAwake = added > 0 || undecided.some(helper => !isAsleep(helper));
@@ -493,8 +543,6 @@ function describeOwnAlert(alert) {
 // Also when the app is closed. Where a noise could give the caller away, it comes without a sound.
 function pushToCaller(alert, { isSilent = false, ...message }) {
     const caller = inMemoryUsers.get(alert.senderPhone);
-    const devices = push.canPush(caller) ? caller.pushDevices.length : 0;
-    console.log(`📲 "${message.title.split(' ')[0]}" for the caller of ${alert.alertId}: ${devices} devices with notifications`);
     push.pushTo(caller, { ...message, alertId: alert.alertId, isSilent: isSilent || Boolean(ALERT_TYPES[alert.type].isQuiet) });
 }
 
@@ -516,6 +564,8 @@ function scheduleCheck(alert) {
     const expiresAt = alert.expiresAt.getTime();
     // From when they were really asked, which can be late after a restart
     const due = isAsking ? answerDue(alert) : expiresAt;
+    const lateMs = Date.now() - due;
+    if (lateMs > 60000) log.warn('🚨 SOS check is late, the server was not running', { sos: describeId(alertId), minutes: Math.round(lateMs / 60000) });
     setTimeout(() => {
         const current = inMemoryAlerts.get(alertId);
         // Something else may have happened meanwhile, with a check of its own
@@ -543,7 +593,6 @@ function checkSender(alert) {
     if (!alert.isUnanswered) {
         alert.isUnanswered = true;
         record(alert, 'unanswered');
-        console.log(`❓ No answer from the sender of alert ${alert.alertId}`);
         const message = `${alert.senderName} has not answered. Please check on them, or call emergency services.`;
         alert.responders.forEach(({ phone }) => {
             emitTo(phone, 'alert-unanswered', { alertId: alert.alertId, message });
@@ -614,7 +663,7 @@ function endAlert(alert, end) {
     alert.isAsking = false;
     alert.isUnanswered = false;
     alert.end = end;
-    if (end.reason === 'ended') record(alert, 'ended-by-helper', { name: end.helperName });
+    if (end.reason === 'ended') record(alert, 'ended-by-helper', { name: end.helperName }, inMemoryUsers.get(end.helperPhone)?.id);
     else if (end.reason === 'team') record(alert, 'ended-by-team', { by: end.by, why: end.why, text: end.text });
     else record(alert, end.reason);
 
@@ -687,7 +736,7 @@ function confirmArrival(alert, responder, by) {
     responder.status = 'arrived';
     responder.arrivedAt = new Date();
     responder.isArrivalSeen = by === 'caller';
-    record(alert, 'arrived', { name: responder.name, by });
+    record(alert, 'arrived', { name: responder.name, by }, responder.userId);
 
     emitTo(alert.senderPhone, 'responder-arrived', { alertId: alert.alertId, ...describeResponder(responder) });
     if (by !== 'caller') pushToCaller(alert, { title: `📍 ${responder.name} has arrived`, body: `Phone: ${responder.phone}` });
@@ -695,14 +744,13 @@ function confirmArrival(alert, responder, by) {
     if (helper) emitTo(responder.phone, 'journey-moved', { journey: describeJourney(alert, helper), message: '' });
     announceEnough(alert);
     updateSender(alert);
-    console.log(`🎉 ${responder.userId} arrived at alert ${alert.alertId}, confirmed by ${by}`);
 }
 
 // A helper says that they have arrived, and their location does not confirm it
 function announceClaim(alert, responder) {
     const { distance } = describeResponder(responder);
     const where = distance === 'Unknown' ? 'We cannot see where they are' : `Their phone is ${distance} away`;
-    record(alert, 'says-arrived', { name: responder.name, distance });
+    record(alert, 'says-arrived', { name: responder.name, distance }, responder.userId);
     emitTo(alert.senderPhone, 'responder-says-arrived', { alertId: alert.alertId, ...describeResponder(responder) });
     pushToCaller(alert, { title: `❔ ${responder.name} says they have arrived`, body: `Not confirmed: ${where}. Phone: ${responder.phone}` });
 }
@@ -736,7 +784,7 @@ function shareProgress(helper) {
             io.to(sender.socketId).emit('responder-progress', { alertId: alert.alertId, isAlmostThere, ...describeResponder(responder) });
         }
         if (isAlmostThere) {
-            record(alert, 'nearby', { name: responder.name });
+            record(alert, 'nearby', { name: responder.name }, responder.userId);
             pushToCaller(alert, { title: `📍 ${responder.name} is nearby`, body: `${GeoService.formatDistance(km)} away from you.` });
             updateSender(alert);
         }
@@ -838,20 +886,20 @@ const wantedMethods = (process.env.LOGIN_METHODS || 'whatsapp,sms').toLowerCase(
 const canUseWhatsApp = wantedMethods.includes('whatsapp') && whatsapp.isReady;
 const canUseSMS = wantedMethods.includes('sms')
     && (canUseWhatsApp ? Boolean(NotificationService.twilioConfig()) : NotificationService.canSendSMS());
-console.log(`🔑 Login codes: ${[canUseWhatsApp && 'WhatsApp', canUseSMS && 'text message'].filter(Boolean).join(' and ') || 'NOT AVAILABLE'}`);
+log.info(`🔑 Login codes: ${[canUseWhatsApp && 'WhatsApp', canUseSMS && 'text message'].filter(Boolean).join(' and ') || 'NOT AVAILABLE'}`);
 
 // Someone sent us the WhatsApp message from the login screen
 async function answerLogin({ reference, from }) {
     const phone = auth.findWaiting(reference);
     if (!canUseWhatsApp || !phone) return;
     if (from && !mayBeSamePhone(from, phone)) {
-        console.log('A login request came from another WhatsApp number, so no code was sent');
+        log.warn('🔐 login refused', { user: describeWho(phone), why: 'another WhatsApp number' });
         return;
     }
     try {
         await auth.answerMessage(reference, whatsapp.send);
     } catch (error) {
-        console.error('Could not send the WhatsApp code:', error.response?.data?.error?.message || error.message);
+        log.error('Could not send the WhatsApp message for the login', error, { user: describeWho(phone), reason: error.response?.data?.error?.message });
     }
 }
 
@@ -862,6 +910,9 @@ app.post('/api/auth/request-code', async (req, res) => {
     if (!isValidPhone(phone)) {
         return res.status(400).json({ success: false, error: 'Enter your number with + and the country code, like +447700900123' });
     }
+    const who = describeWho(phone);
+    const way = canUseWhatsApp && via !== 'sms' ? 'whatsapp' : 'sms';
+    log.info('🔐 login requested', { user: who, way });
     const tooMany = () => res.status(429).json({ success: false, error: 'Too many codes requested. Try again in an hour.' });
     if (canUseWhatsApp && via !== 'sms') {
         const reference = createReference();
@@ -869,14 +920,14 @@ app.post('/api/auth/request-code', async (req, res) => {
         return res.json({ success: true, whatsapp: whatsapp.describeRequest(reference), canText: canUseSMS });
     }
     if (!canUseSMS) {
-        console.error('Login by text is unavailable: set the WHATSAPP_* or TWILIO_* variables (see DEPLOY.md)');
+        log.error('Login by text is unavailable: set the WHATSAPP_* or TWILIO_* variables (see DEPLOY.md)');
         return res.status(503).json({ success: false, error: 'Login is temporarily unavailable' });
     }
     try {
         if (!(await auth.requestCode(phone, req.ip))) return tooMany();
         res.json({ success: true });
     } catch (error) {
-        console.error('Could not send the login code:', error.message);
+        log.error('Could not send the text message for the login', error, { user: who });
         res.status(502).json({ success: false, error: 'Could not send the code. Please try again.' });
     }
 });
@@ -884,12 +935,14 @@ app.post('/api/auth/request-code', async (req, res) => {
 // Exchange the code for a session. user is null when the phone has no account yet.
 app.post('/api/auth/verify', (req, res) => {
     const { phone, code } = req.body || {};
+    const why = auth.explainRefusal(phone, code);
     const token = auth.verifyCode(phone, code);
     if (!token) {
+        log.warn('🔐 login refused', { user: describeWho(phone), why });
         return res.status(401).json({ success: false, error: 'Wrong or expired code' });
     }
     const user = inMemoryUsers.get(phone);
-    console.log(`🔐 Logged in with a code: ${user ? user.id : 'a new phone'}`);
+    log.info('🔐 logged in', { user: describeWho(phone), isNew: !user });
     saveLogin(req, res, token);
     res.json({ success: true, token, user: user ? describeUser(user) : null });
 });
@@ -903,7 +956,7 @@ app.post('/api/auth/resume', (req, res) => {
         return res.status(401).json({ success: false, error: 'Please log in' });
     }
     const user = inMemoryUsers.get(session.phone);
-    if (!readToken(req)) console.log(`🔐 Login given back: ${user ? user.id : 'a new phone'}`);
+    if (!readToken(req)) log.info('🔐 login given back', { user: describeWho(session.phone) });
     saveLogin(req, res, token);
     res.json({ success: true, token, phone: session.phone, user: user ? describeUser(user) : null });
 });
@@ -912,8 +965,29 @@ app.post('/api/auth/logout', auth.requireAuth, (req, res) => {
     auth.endSession(req.session);
     push.removeSession(inMemoryUsers.get(req.session.phone), req.session.id);
     forgetLogin(req, res);
+    log.info('🔐 logged out', { user: describeWho(req.session.phone) });
     io.in(`session:${req.session.id}`).disconnectSockets(true);
     res.json({ success: true });
+});
+
+// For a lost or sold phone: everywhere except here
+app.post('/api/auth/logout-others', auth.requireAuth, (req, res) => {
+    const ended = auth.endOtherSessions(req.session);
+    ended.forEach(id => {
+        push.removeSession(inMemoryUsers.get(req.session.phone), id);
+        io.in(`session:${id}`).disconnectSockets(true);
+    });
+    log.info('🔐 logged out the other phones', { user: describeWho(req.session.phone), count: ended.length });
+    res.json({ success: true, count: ended.length });
+});
+
+// What the apps report about themselves, also before the login
+const clientLog = createClientLog();
+app.post('/api/client-log', (req, res) => {
+    const session = auth.getSession(readToken(req));
+    const { app: name, entries } = req.body || {};
+    const isWritten = clientLog.write({ address: req.ip, app: name, user: session && describeWho(session.phone), entries });
+    res.status(isWritten ? 204 : 429).end();
 });
 
 app.get('/api/push-key', (req, res) => res.json({ key: settings.get('pushKeys').publicKey }));
@@ -956,6 +1030,7 @@ app.post('/api/users/register', (req, res) => {
         createdAt: new Date()
     };
     inMemoryUsers.set(phone, user);
+    log.info('👤 account made', { user: describeId(user.id) });
     res.status(201).json({ success: true, user: describeUser(user) });
 });
 
@@ -967,6 +1042,7 @@ app.post('/api/users/push-subscription', (req, res) => {
         return res.status(400).json({ success: false, error: 'Invalid subscription' });
     }
     push.addDevice(user, req.session.id, { subscription });
+    log.info('📲 notifications on', { user: describeId(user.id), to: new URL(subscription.endpoint).hostname, devices: user.pushDevices.length });
     res.json({ success: true });
 });
 
@@ -978,6 +1054,7 @@ app.post('/api/users/apple-device', (req, res) => {
     // Never let someone count on messages that cannot be sent
     if (!applePush.isReady()) return res.status(503).json({ success: false, error: 'Push messages to the iPhone app are not set up' });
     push.addDevice(user, req.session.id, { appleToken });
+    log.info('📲 notifications on', { user: describeId(user.id), to: 'iphone-app', devices: user.pushDevices.length });
     res.json({ success: true });
 });
 
@@ -987,6 +1064,8 @@ app.post('/api/users/journey-location', (req, res) => {
     const user = inMemoryUsers.get(req.session.phone);
     const location = cleanLocation(req.body?.location);
     if (!user || !location) return res.status(400).json({ success: false, error: 'Your location is not valid' });
+    // What the app noticed while the page could not run
+    if (req.body.notes) clientLog.write({ address: req.ip, app: 'iphone', user: describeId(user.id), entries: req.body.notes });
     const isComing = () => findJourney(user)?.status === 'coming';
     if (isComing()) {
         user.currentLocation = { ...location, timestamp: new Date() };
@@ -994,6 +1073,19 @@ app.post('/api/users/journey-location', (req, res) => {
         shareProgress(user);
     }
     res.json({ success: true, isComing: isComing() });
+});
+
+// Forget this person
+app.delete('/api/users/me', (req, res) => {
+    const user = inMemoryUsers.get(req.session.phone);
+    const problem = user ? findReasonToStay(user, inMemoryAlerts) : 'This account does not exist';
+    if (problem) return res.status(409).json({ success: false, error: problem });
+    log.info('👋 account deleted', { user: describeWho(user.phone) });
+    deleteAccount(user, { users: inMemoryUsers, alerts: inMemoryAlerts, settings, centerLog });
+    [...auth.endOtherSessions(req.session), req.session.id].forEach(id => io.in(`session:${id}`).disconnectSockets(true));
+    auth.endSession(req.session);
+    forgetLogin(req, res);
+    res.json({ success: true });
 });
 
 // Active alerts this user may see
@@ -1021,7 +1113,10 @@ createCenter({
 // Only logged-in users may connect. The phone always comes from the session.
 io.use((socket, next) => {
     const session = auth.getSession(socket.handshake.auth?.token);
-    if (!session) return next(new Error('unauthorized'));
+    if (!session) {
+        log.warn('🔌 connection refused', { why: 'not logged in' });
+        return next(new Error('unauthorized'));
+    }
     socket.userPhone = session.phone;
     socket.join(`session:${session.id}`);
     next();
@@ -1031,11 +1126,13 @@ io.on('connection', (socket) => {
     // Answers the client's request: always through the acknowledgement when it asked
     // for one, and through the named event for clients that listen for that instead.
     const reply = (ack, event, payload) => {
+        if (!payload.success) log.warn(`⛔ ${event}`, { user: describeWho(socket.userPhone), why: payload.error });
         socket.emit(event, payload);
         if (typeof ack === 'function') ack(payload);
     };
 
-    console.log('🔌 User connected:', socket.id);
+    const connectedAt = Date.now();
+    log.info('🔌 connected', { user: describeWho(socket.userPhone), connection: log.clean(socket.id, 6) });
 
     // Register user with socket
     socket.on('register', (data, ack) => {
@@ -1061,8 +1158,10 @@ io.on('connection', (socket) => {
             socket.userId = user.id;
             activeSockets.set(user.id, socket.id);
             
-            console.log(`✅ User online: ${user.id}`);
-            
+            // The same connection registers again with every new location
+            if (!socket.isRegistered) log.info('✅ online', { user: describeId(user.id), hasLocation: Boolean(user.currentLocation) });
+            socket.isRegistered = true;
+
             // Lets the sender pick their alert back up (and cancel it) after a reload
             const ownAlert = Array.from(inMemoryAlerts.values())
                 .filter(a => (a.status === 'active' || a.endedBy) && a.senderPhone === phone)
@@ -1086,7 +1185,7 @@ io.on('connection', (socket) => {
                 whoKnows: findWhoKnows(phone)
             });
         } catch (error) {
-            console.error('Registration error:', error);
+            log.error('Registration error', error, { user: describeId(socket.userId) });
             reply(ack, 'registered', { success: false, error: error.message });
         }
     });
@@ -1096,7 +1195,11 @@ io.on('connection', (socket) => {
         try {
             const user = inMemoryUsers.get(socket.userPhone);
             const location = cleanLocation(data?.location);
-            if (!user || !location) return;
+            if (!user || !location) {
+                if (!socket.toldIgnored) log.warn('📍 location ignored', { user: describeWho(socket.userPhone), why: user ? 'not valid' : 'no account' });
+                socket.toldIgnored = true;
+                return;
+            }
 
             user.currentLocation = { ...location, timestamp: new Date() };
             user.lastActive = new Date();
@@ -1104,7 +1207,7 @@ io.on('connection', (socket) => {
             followCaller(user);
             if (typeof ack === 'function') ack({ success: true, journey: findJourney(user) });
         } catch (error) {
-            console.error('Update location error:', error);
+            log.error('Update location error', error, { user: describeId(socket.userId) });
         }
     });
 
@@ -1133,6 +1236,7 @@ io.on('connection', (socket) => {
             const earlier = requestId && Array.from(inMemoryAlerts.values())
                 .find(a => a.senderPhone === sender.phone && a.requestId === requestId);
             if (earlier) {
+                log.info('🚨 SOS received again', { sos: describeId(earlier.alertId), user: describeId(sender.id), status: earlier.status });
                 reply(ack, 'alert-sent', {
                     success: true,
                     alertId: earlier.alertId,
@@ -1171,7 +1275,10 @@ io.on('connection', (socket) => {
             // Store alert
             inMemoryAlerts.set(alertId, alert);
             livePositions.set(alert, { ...location, at: alert.location.oldSince || Date.now() });
-            console.log(`🚨 SOS Alert created: ${alertId}`);
+            log.info('🚨 SOS received', {
+                sos: describeId(alertId), user: describeId(sender.id), isTest: Boolean(alert.testers),
+                locationAge: `${Math.round(Number(data.locationAge) || 0)}s`, accuracy: location.accuracy && `${Math.round(location.accuracy)}m`
+            });
 
             alertNearest(alert);
             scheduleCheck(alert);
@@ -1179,8 +1286,6 @@ io.on('connection', (socket) => {
             record(alert, 'sent', { count: notifiedCount });
             sender.alertsSent = (sender.alertsSent || 0) + 1;
             
-            console.log(`🚨 SOS ${alertId} notified ${notifiedCount} nearby users`);
-
             reply(ack, 'alert-sent', {
                 success: true,
                 alertId,
@@ -1191,7 +1296,7 @@ io.on('connection', (socket) => {
             });
             lookUpAddress(alert);
         } catch (error) {
-            console.error('Send SOS error:', error);
+            log.error('Send SOS error', error, { user: describeId(socket.userId) });
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
@@ -1212,7 +1317,7 @@ io.on('connection', (socket) => {
             }));
             reply(ack, 'details-added', { success: true, alertId });
         } catch (error) {
-            console.error('Add details error:', error);
+            log.error('Add details error', error, { user: describeId(socket.userId) });
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
@@ -1232,7 +1337,7 @@ io.on('connection', (socket) => {
             push.pushTo(caller, { title: `🔔 ${message}`, body: 'Call out or wave if you can.', alertId: alert.alertId });
             reply(ack, 'caller-ringing', { success: true, isOpen: Boolean(caller?.isOnline) });
         } catch (error) {
-            console.error('Ring error:', error);
+            log.error('Ring error', error, { user: describeId(socket.userId) });
             reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
@@ -1249,11 +1354,10 @@ io.on('connection', (socket) => {
             }
             if (alert.location.oldSince) {
                 correctLocation(alert, location);
-                console.log(`📍 The position of alert ${alert.alertId} was corrected`);
             }
             reply(ack, 'location-corrected', { success: true, alertId: alert.alertId });
         } catch (error) {
-            console.error('Correct location error:', error);
+            log.error('Correct location error', error, { user: describeId(socket.userId) });
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
@@ -1301,7 +1405,7 @@ io.on('connection', (socket) => {
                     startedClose: km === null || km <= NEARBY_KM / 3,
                     status: 'coming'
                 });
-                record(alert, 'coming', { name: responder.name });
+                record(alert, 'coming', { name: responder.name }, responder.id);
                 responder.alertsResponded = (responder.alertsResponded || 0) + 1;
             }
 
@@ -1318,10 +1422,8 @@ io.on('connection', (socket) => {
             reply(ack, 'navigation-data', { success: true, ...describeJourney(alert, responder) });
             announceEnough(alert);
             updateSender(alert);
-
-            console.log(`🚗 ${responder.id} is responding to alert ${alertId}`);
         } catch (error) {
-            console.error('Respond error:', error);
+            log.error('Respond error', error, { user: describeId(socket.userId) });
             reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
@@ -1340,7 +1442,7 @@ io.on('connection', (socket) => {
 
             alert.responders = alert.responders.filter(r => r !== responder);
             alert.withdrawn.push(responder.phone);
-            record(alert, 'withdrew', { name: responder.name });
+            record(alert, 'withdrew', { name: responder.name }, responder.userId);
 
             const remaining = alert.responders.length;
             // Time was lost, so ask everyone in the wider area now
@@ -1364,9 +1466,8 @@ io.on('connection', (socket) => {
 
             updateSender(alert);
             reply(ack, 'response-withdrawn', { success: true, alertId });
-            console.log(`↩️ ${responder.userId} can no longer come to alert ${alertId}`);
         } catch (error) {
-            console.error('Withdraw error:', error);
+            log.error('Withdraw error', error, { user: describeId(socket.userId) });
             reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
@@ -1374,14 +1475,18 @@ io.on('connection', (socket) => {
     // An alerted person had the alert on their screen, or said that they can't help. Only the emergency center sees this.
     const noteAnswer = (event, field) => socket.on(event, (data) => {
         const recipient = inMemoryAlerts.get(data?.alertId)?.recipients.find(r => r.phone === socket.userPhone);
-        if (recipient) recipient[field] = recipient[field] || Date.now();
+        if (!recipient || recipient[field]) return;
+        recipient[field] = Date.now();
+        log.info(event === 'alert-seen' ? '👀 alert seen' : '🙅 alert declined', { sos: describeId(data.alertId), user: describeId(recipient.userId) });
     });
     noteAnswer('alert-seen', 'seenAt');
     noteAnswer('alert-declined', 'declinedAt');
 
     // Whether a helper's device really made a sound
     socket.on('siren-status', (data) => {
-        console.log(`🔔 Siren${data?.test ? ' test' : ''}: ${data?.playing ? 'playing' : 'BLOCKED'}, app ${data?.visible ? 'on screen' : 'in background'} (${socket.userId})`);
+        log[data?.playing ? 'info' : 'warn'](`🔔 Siren${data?.test ? ' test' : ''}: ${data?.playing ? 'playing' : 'BLOCKED'}`, {
+            user: describeWho(socket.userPhone), app: data?.visible ? 'on screen' : 'in background'
+        });
     });
 
     // Mark as arrived
@@ -1420,7 +1525,7 @@ io.on('connection', (socket) => {
                 success: true, alertId, isConfirmed, reason: isConfirmed ? '' : reason, journey: describeJourney(alert, helper)
             });
         } catch (error) {
-            console.error('Mark arrived error:', error);
+            log.error('Mark arrived error', error, { user: describeId(socket.userId) });
             reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
@@ -1432,6 +1537,7 @@ io.on('connection', (socket) => {
         const responder = isOwn && alert.responders.find(r => r.phone === data.phone);
         const isClaimed = Boolean(responder) && (responder.status === 'arrived' || Boolean(responder.saysArrivedAt));
         if (isClaimed && responder.status !== 'arrived') confirmArrival(alert, responder, 'caller');
+        if (!isClaimed) log.warn('⛔ confirm-arrival', { user: describeWho(socket.userPhone), sos: alert && describeId(alert.alertId), why: isOwn ? 'this helper did not say so' : 'not their active SOS' });
         if (typeof ack === 'function') ack({ success: isClaimed });
     });
 
@@ -1468,9 +1574,8 @@ io.on('connection', (socket) => {
             const helpersNotified = isAsked ? askForMore(alert) : 0;
             updateSender(alert);
             reply(ack, 'help-continues', { success: true, alertId: alert.alertId, helpersNotified });
-            console.log(`🆘 Alert ${alert.alertId} goes on: ${helpersNotified} users asked`);
         } catch (error) {
-            console.error('Still need help error:', error);
+            log.error('Still need help error', error, { user: describeId(socket.userId) });
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
@@ -1491,9 +1596,8 @@ io.on('connection', (socket) => {
                 title: `✅ ${helper.name} ended your alert`, body: `Still need help? Open ${APP_NAME} to tell everyone.`
             });
             reply(ack, 'alert-ended', { success: true, alertId: alert.alertId });
-            console.log(`✅ Alert ${alert.alertId} ended by ${helper.userId}`);
         } catch (error) {
-            console.error('End alert error:', error);
+            log.error('End alert error', error, { user: describeId(socket.userId) });
             reply(ack, 'response-error', { success: false, error: error.message });
         }
     });
@@ -1519,9 +1623,8 @@ io.on('connection', (socket) => {
             });
             updateSender(alert);
             reply(ack, 'help-continues', { success: true, alertId: alert.alertId, helpersNotified });
-            console.log(`🆘 Alert ${alert.alertId} reopened`);
         } catch (error) {
-            console.error('Reopen error:', error);
+            log.error('Reopen error', error, { user: describeId(socket.userId) });
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
@@ -1541,9 +1644,8 @@ io.on('connection', (socket) => {
             }
 
             reply(ack, 'alert-cancelled-confirmed', { success: true, alertId, whoKnows: findWhoKnows(alert.senderPhone) });
-            console.log(`❌ Alert ${alertId} ended by its sender`);
         } catch (error) {
-            console.error('Cancel alert error:', error);
+            log.error('Cancel alert error', error, { user: describeId(socket.userId) });
             reply(ack, 'alert-error', { success: false, error: error.message });
         }
     });
@@ -1560,7 +1662,7 @@ io.on('connection', (socket) => {
             // Another alert may have ended too
             if (typeof ack === 'function') ack({ success: true, alertOver: findUnreadEnd(socket.userPhone) });
         } catch (error) {
-            console.error('Read alert over error:', error);
+            log.error('Read alert over error', error, { user: describeId(socket.userId) });
         }
     });
 
@@ -1571,9 +1673,11 @@ io.on('connection', (socket) => {
     });
 
     // Disconnect
-    socket.on('disconnect', () => {
-        console.log('🔌 User disconnected:', socket.id);
-        
+    socket.on('disconnect', (reason) => {
+        log.info('🔌 disconnected', {
+            user: describeWho(socket.userPhone), connection: log.clean(socket.id, 6), why: reason, after: `${Math.round((Date.now() - connectedAt) / 1000)}s`
+        });
+
         if (socket.userPhone) {
             const user = inMemoryUsers.get(socket.userPhone);
             // Ignore an old connection closing after the user has already reconnected
@@ -1614,7 +1718,9 @@ app.get('/api/stats', (req, res) => {
 
 // Error handling
 app.use((err, req, res, next) => {
-    console.error(err.stack);
+    // The message about text that is not JSON quotes the text
+    const isUnreadable = Boolean(err.type);
+    log.error(isUnreadable ? 'Unreadable request' : 'Request crashed', isUnreadable ? err.type : err, { request: `${req.method} ${req.path}` });
     res.status(500).json({ success: false, error: 'Something went wrong!' });
 });
 
@@ -1628,23 +1734,29 @@ async function start() {
     push.useKeys(settings.get('pushKeys'));
 
     server.listen(PORT, () => {
-        console.log('🆘 ╔══════════════════════════════════════╗');
-        console.log(`🆘 ║     ${APP_NAME} Server Running!          ║`);
-        console.log('🆘 ╠══════════════════════════════════════╣');
-        console.log(`🆘 ║  Port: ${PORT}                          ║`);
-        console.log(`🆘 ║  Local: http://localhost:${PORT}        ║`);
-        console.log('🆘 ╚══════════════════════════════════════╝');
+        const open = Array.from(inMemoryAlerts.values()).filter(a => a.status === 'active');
+        log.info('🆘 server started', {
+            app: APP_NAME, port: Number(PORT), version: APP_VERSION, commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7),
+            storage: process.env.DATABASE_URL ? 'database' : 'memory', iphonePush: applePush.isReady(), openSOS: open.length
+        });
+        open.forEach(alert => log.info('🚨 SOS still open', {
+            sos: describeId(alert.alertId), user: describeId(alert.senderId), minutes: Math.round((Date.now() - alert.createdAt) / 60000),
+            helpers: alert.responders.length
+        }));
     });
 }
 
+// Node still prints the whole error and stops. This line says it in the same way as the others.
+process.on('uncaughtExceptionMonitor', error => log.error('💥 server crashed', error));
+
 start().catch(error => {
     // Without its data the server must not start. The hosting provider then keeps the old version running.
-    console.error('Could not start:', error.message);
+    log.error('Could not start', error);
     process.exit(1);
 });
 
 process.on('SIGTERM', async () => {
-    console.log('SIGTERM received, saving before shutting down');
+    log.info('🆘 server stopping, saving first', { upMinutes: Math.round(process.uptime() / 60) });
     server.close();
     await storage.stop();
     process.exit(0);

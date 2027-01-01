@@ -30,7 +30,7 @@ function showPause() {
         ? `🔕 Your alerts are paused until ${describePause()}.` : '🔕 You get no alerts when someone needs help.';
     document.getElementById('noAlertsCard').style.display = isOff ? 'flex' : 'none';
     document.getElementById('pauseBtn').textContent = isPaused()
-        ? `🔔 End the pause (until ${describePause()})` : '🔕 Pause alerts for 8 hours';
+        ? `End the pause (until ${describePause()})` : 'Pause alerts for 8 hours';
 }
 document.getElementById('pauseBtn').addEventListener('click', async () => {
     const wasPaused = isPaused();

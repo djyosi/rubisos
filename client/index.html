@@ -2,660 +2,126 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="theme-color" content="#1a1a1a">
+    <meta name="theme-color" content="#1a1a2e">
     <title>{{APP_NAME}} - Emergency Response</title>
+    <script src="/log.js"></script>
     <script src="/socket.io/socket.io.min.js"></script>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/icons/icon-180.png">
     <meta name="apple-mobile-web-app-title" content="{{APP_NAME}}">
+    <meta name="description" content="Call the neighbours for help with one tap, and help them when they call.">
+    <link rel="stylesheet" href="/styles.css">
     <script src="app-name.js"></script>
     <script src="alert-types.js"></script>
     <script src="live-alerts.js"></script>
     <script src="phone-app.js"></script>
     <script src="attention.js"></script>
     <script src="find-caller.js"></script>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            color: #fff;
-            min-height: 100vh;
-            overflow-x: hidden;
-        }
-        
-        /* Screens */
-        .screen {
-            display: none;
-            padding: 20px;
-            min-height: 100vh;
-        }
-        .screen.active { display: block; }
-        
-        /* Header */
-        .header {
-            text-align: center;
-            padding: 30px 50px; /* leaves room for the menu button */
-        }
-        .header h1 { font-size: 26px; }
-        .logo {
-            font-size: 80px;
-            margin-bottom: 10px;
-        }
-        .app-title {
-            font-size: 32px;
-            font-weight: 700;
-            background: linear-gradient(45deg, #ff4444, #ff6666);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-        .tagline {
-            color: #888;
-            margin-top: 5px;
-        }
-        
-        /* Forms */
-        .form-group {
-            margin-bottom: 20px;
-        }
-        .form-group label {
-            display: block;
-            margin-bottom: 8px;
-            color: #aaa;
-            font-size: 14px;
-        }
-        .form-group input,
-        .form-group select,
-        .form-group textarea {
-            width: 100%;
-            padding: 15px;
-            border: 2px solid #333;
-            border-radius: 12px;
-            background: #222;
-            color: #fff;
-            font-size: 16px;
-            transition: border-color 0.3s;
-        }
-        .form-group input[type=checkbox] { width: 20px; height: 20px; flex-shrink: 0; }
-        /* The caller's own alert comes first, and a second SOS cannot be sent by mistake */
-        #screen-home.has-alert .sos-container,
-        #screen-home.has-alert #homeTestSirenBtn { display: none; }
-        .call-btn { display: block; background: #c81e1e; color: #fff; text-align: center; text-decoration: none; }
-        .danger-box { margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600; }
-        #respondersList:empty::before { content: '⏳ Waiting for someone to answer...'; color: #888; }
-        .form-group input:focus,
-        .form-group select:focus {
-            outline: none;
-            border-color: #ff4444;
-        }
-        
-        /* Buttons */
-        .btn {
-            width: 100%;
-            padding: 18px;
-            border: none;
-            border-radius: 12px;
-            font-size: 18px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.3s;
-            margin-bottom: 10px;
-        }
-        .btn-primary {
-            background: linear-gradient(45deg, #ff4444, #ff6666);
-            color: #fff;
-        }
-        .btn-primary:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 10px 30px rgba(255, 68, 68, 0.4);
-        }
-        .btn-secondary {
-            background: #333;
-            color: #fff;
-        }
-        .btn-secondary:hover {
-            background: #444;
-        }
-        .btn-success {
-            background: linear-gradient(45deg, #44ff44, #66ff66);
-            color: #000;
-        }
-        .btn-danger {
-            background: #ff4444;
-            color: #fff;
-        }
-        
-        /* Connection Status */
-        .connection-bar {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            padding: 10px;
-            background: #ff4444;
-            text-align: center;
-            font-size: 14px;
-            z-index: 1000;
-            display: none;
-        }
-        .connection-bar.connected {
-            background: #44ff44;
-            color: #000;
-        }
-        
-        /* SOS Button */
-        .sos-container {
-            text-align: center;
-            padding: 40px 20px;
-        }
-        .sos-button {
-            width: 200px;
-            height: 200px;
-            border-radius: 50%;
-            background: linear-gradient(145deg, #ff4444, #cc0000);
-            border: 8px solid #ff6666;
-            font-size: 48px;
-            font-weight: 700;
-            color: #fff;
-            cursor: pointer;
-            animation: pulse 2s infinite;
-            box-shadow: 0 20px 60px rgba(255, 68, 68, 0.5);
-            margin: 20px auto;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        @keyframes pulse {
-            0% { transform: scale(1); box-shadow: 0 20px 60px rgba(255, 68, 68, 0.5); }
-            50% { transform: scale(1.05); box-shadow: 0 30px 80px rgba(255, 68, 68, 0.7); }
-            100% { transform: scale(1); box-shadow: 0 20px 60px rgba(255, 68, 68, 0.5); }
-        }
-        
-        /* Alert Types */
-        .alert-types {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 10px;
-            margin: 20px 0;
-        }
-        .alert-type-btn {
-            padding: 10px;
-            border: 2px solid #333;
-            border-radius: 12px;
-            background: #222;
-            color: #fff;
-            cursor: pointer;
-            text-align: center;
-            transition: all 0.3s;
-        }
-        .alert-type-btn.selected {
-            border-color: #ff4444;
-            background: #ff444422;
-        }
-        .alert-type-btn:last-child:nth-child(odd) { grid-column: span 2; }
-        .alert-type-btn .icon {
-            font-size: 26px;
-            margin-bottom: 2px;
-        }
-        
-        /* Incoming Alert Modal */
-        .alert-modal {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0,0,0,0.95);
-            z-index: 2000;
-            display: none;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-        }
-        .alert-modal.active { display: flex; }
-        .alert-content {
-            max-height: 100%;
-            overflow-y: auto;
-            background: #1a1a2e;
-            border-radius: 20px;
-            padding: 30px;
-            max-width: 400px;
-            width: 100%;
-            border: 2px solid #ff4444;
-            animation: slideIn 0.3s;
-        }
-        /* Always in view, however long the alert is */
-        .alert-answers {
-            position: sticky;
-            bottom: -30px;
-            margin-bottom: -30px;
-            padding: 10px 0 20px;
-            background: #1a1a2e;
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
-        }
-        .alert-answers .btn { padding: 18px 5px; font-size: 16px; margin-bottom: 0; }
-        @keyframes slideIn {
-            from { transform: translateY(50px); opacity: 0; }
-            to { transform: translateY(0); opacity: 1; }
-        }
-        .alert-header {
-            text-align: center;
-            margin-bottom: 20px;
-        }
-        .alert-icon {
-            font-size: 80px;
-            animation: flash 1s infinite;
-        }
-        @keyframes flash {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.5; }
-        }
-        .alert-title {
-            font-size: 28px;
-            color: #ff4444;
-            margin-top: 10px;
-        }
-        .alert-details {
-            background: #222;
-            border-radius: 12px;
-            padding: 20px;
-            margin: 20px 0;
-        }
-        .detail-row {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 10px;
-        }
-        .detail-row:last-child { margin-bottom: 0; }
-        .detail-label { color: #888; }
-        .detail-value { color: #fff; font-weight: 600; }
-        
-        /* Dashboard */
-        .dashboard-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 20px 20px 20px 70px; /* leaves room for the menu button */
-            background: #222;
-            border-radius: 12px;
-            margin-bottom: 20px;
-        }
-        .user-info h2 {
-            font-size: 20px;
-            margin-bottom: 5px;
-        }
-        .status-indicator {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 14px;
-            color: #44ff44;
-        }
-        .status-indicator.nobody { color: #ffcc00; }
-        .status-indicator.nobody .status-dot { background: #ffcc00; }
-        .status-dot {
-            width: 10px;
-            height: 10px;
-            background: #44ff44;
-            border-radius: 50%;
-            animation: blink 1s infinite;
-        }
-        @keyframes blink {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.3; }
-        }
-        
-        /* Stats Cards */
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 15px;
-            margin-bottom: 20px;
-        }
-        .stat-card {
-            background: #222;
-            border-radius: 12px;
-            padding: 20px;
-            text-align: center;
-        }
-        .stat-value {
-            font-size: 32px;
-            font-weight: 700;
-            color: #ff4444;
-        }
-        .stat-label {
-            font-size: 12px;
-            color: #888;
-            margin-top: 5px;
-        }
-        
-        /* Navigation Links */
-        .nav-links {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 10px;
-            margin-top: 20px;
-        }
-        .nav-link {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            padding: 15px;
-            background: #222;
-            border-radius: 12px;
-            text-decoration: none;
-            color: #fff;
-            transition: background 0.3s;
-        }
-        .nav-link:hover {
-            background: #333;
-        }
-        .nav-link .icon {
-            font-size: 24px;
-            margin-bottom: 5px;
-        }
-        .nav-link .label {
-            font-size: 12px;
-        }
-        
-        /* Toast Notifications */
-        .toast {
-            position: fixed;
-            bottom: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #333;
-            color: #fff;
-            padding: 15px 25px;
-            border-radius: 25px;
-            font-size: 14px;
-            width: max-content;
-            max-width: 90vw;
-            text-align: center;
-            z-index: 3000;
-            pointer-events: none; /* never block the buttons underneath */
-            display: none;
-            animation: fadeInUp 0.3s;
-        }
-        .toast.show { display: block; }
-        .toast.success { background: #44ff44; color: #000; }
-        .toast.error { background: #ff4444; }
-        @keyframes fadeInUp {
-            from { transform: translateX(-50%) translateY(20px); opacity: 0; }
-            to { transform: translateX(-50%) translateY(0); opacity: 1; }
-        }
-
-        /* Responders List */
-        .responders-list {
-            background: #222;
-            border-radius: 12px;
-            padding: 20px;
-            margin-top: 20px;
-        }
-        .responder-item {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 15px;
-            border-bottom: 1px solid #333;
-        }
-        .responder-item:last-child { border-bottom: none; }
-        .responder-name { font-weight: 600; }
-        /* Who is on the way to the caller, or with them */
-        #respondersList:not(:empty) { padding: 0; background: none; }
-        #respondersList .responder-item {
-            flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; padding: 14px; border: 0; border-radius: 12px; background: #0b6b2b;
-        }
-        #respondersList .responder-item.unconfirmed { background: #6e4a00; }
-        #respondersList .responder-name { width: 100%; font-size: 20px; overflow-wrap: anywhere; }
-        #respondersList .responder-eta { font-size: 16px; }
-        #respondersList .responder-age { font-size: 13px; }
-        #respondersList a { color: #fff; font-weight: 600; }
-        .responder-eta {
-            background: #44ff44;
-            color: #000;
-            padding: 5px 12px;
-            border-radius: 20px;
-            font-size: 12px;
-            font-weight: 600;
-        }
-
-        /* Side Menu */
-        .menu-btn {
-            position: fixed;
-            top: 20px;
-            left: 20px;
-            width: 50px;
-            height: 50px;
-            background: #333;
-            border: none;
-            border-radius: 12px;
-            cursor: pointer;
-            z-index: 1001;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 5px;
-        }
-        .menu-btn span {
-            display: block;
-            width: 24px;
-            height: 3px;
-            background: #fff;
-            border-radius: 2px;
-            transition: all 0.3s;
-        }
-        .menu-btn.active span:nth-child(1) {
-            transform: rotate(45deg) translate(5px, 5px);
-        }
-        .menu-btn.active span:nth-child(2) {
-            opacity: 0;
-        }
-        .menu-btn.active span:nth-child(3) {
-            transform: rotate(-45deg) translate(6px, -6px);
-        }
-
-        .side-menu {
-            position: fixed;
-            top: 0;
-            left: -300px;
-            width: 280px;
-            height: 100vh;
-            height: 100dvh; /* without the part behind the phone's own bars */
-            display: flex;
-            flex-direction: column;
-            background: linear-gradient(180deg, #1a1a2e 0%, #16213e 100%);
-            z-index: 1002;
-            transition: left 0.3s ease;
-            padding-top: 10px;
-            box-shadow: 5px 0 30px rgba(0,0,0,0.5);
-        }
-        .side-menu.active {
-            left: 0;
-        }
-        .menu-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0,0,0,0.5);
-            z-index: 1001;
-            display: none;
-        }
-        .menu-overlay.active {
-            display: block;
-        }
-
-        .menu-header {
-            padding: 20px;
-            border-bottom: 1px solid #333;
-            text-align: center;
-        }
-        .menu-header .logo-small {
-            font-size: 40px;
-            margin-bottom: 10px;
-        }
-        .menu-header h3 {
-            color: #fff;
-            font-size: 18px;
-        }
-        .menu-header p {
-            color: #888;
-            font-size: 12px;
-            margin-top: 5px;
-        }
-
-        .menu-items {
-            flex: 1;
-            overflow-y: auto;
-            padding: 10px 0;
-        }
-        .menu-item {
-            display: flex;
-            align-items: center;
-            padding: 12px 25px;
-            color: #fff;
-            text-decoration: none;
-            transition: all 0.3s;
-            cursor: pointer;
-        }
-        .menu-item:hover,
-        .menu-item.active {
-            background: linear-gradient(90deg, #ff4444 0%, transparent 100%);
-            border-left: 4px solid #ff4444;
-        }
-        .menu-item .icon {
-            font-size: 24px;
-            margin-right: 15px;
-            width: 30px;
-            text-align: center;
-        }
-        .menu-item .label {
-            font-size: 16px;
-        }
-        .menu-item .badge {
-            margin-left: auto;
-            background: #ff4444;
-            color: #fff;
-            padding: 2px 8px;
-            border-radius: 10px;
-            font-size: 12px;
-        }
-
-        .menu-footer {
-            padding: 5px 0 15px;
-            border-top: 1px solid #333;
-        }
-        .menu-footer .menu-item {
-            color: #888;
-        }
-        .menu-footer .menu-item:hover {
-            color: #fff;
-        }
-    </style>
 </head>
-<body>
-    <!-- Menu Button -->
-    <button class="menu-btn" id="menuBtn" onclick="toggleMenu()">
-        <span></span>
-        <span></span>
-        <span></span>
+<body class="is-guest">
+    <svg style="display: none;">
+        <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+        <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3L2 20h20zM12 10v4M12 17v.01"/></symbol>
+        <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0112 0v6l2 2H4zM10 22h4"/></symbol>
+        <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></symbol>
+        <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6M16 5a3.5 3.5 0 010 6.5M18 14.5c2.5.7 4 2.5 4 5.5"/></symbol>
+        <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></symbol>
+        <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></symbol>
+    </svg>
+
+    <button class="menu-btn" id="menuBtn" onclick="toggleMenu()" aria-label="Menu" aria-expanded="false" aria-controls="sideMenu">
+        <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
+        <span class="dot" id="menuDot" style="display: none;"></span>
     </button>
-
-    <!-- Menu Overlay -->
     <div class="menu-overlay" id="menuOverlay" onclick="toggleMenu()"></div>
-
-    <!-- Side Menu -->
-    <nav class="side-menu" id="sideMenu">
+    <nav class="side-menu" id="sideMenu" aria-label="Main">
         <div class="menu-header">
-            <div class="logo-small">🆘</div>
-            <h3>{{APP_NAME}}</h3>
-            <p id="menuUserName">Guest</p>
+            <strong>{{APP_NAME}}</strong>
+            <span id="menuUserName" class="muted"></span>
         </div>
-        
         <div class="menu-items">
-            <a class="menu-item active" onclick="navigateTo('home')">
-                <span class="icon">🏠</span>
+            <button class="menu-item" data-page="home" onclick="navigateTo('home')">
+                <svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>
                 <span class="label">Home</span>
-            </a>
-            <a class="menu-item" onclick="navigateTo('live-alerts')">
-                <span class="icon">🚨</span>
-                <span class="label">Live Alerts</span>
+            </button>
+            <button class="menu-item" data-page="live-alerts" onclick="navigateTo('live-alerts')">
+                <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+                <span class="label">Live alerts</span>
                 <span class="badge" id="liveAlertBadge" style="display: none;">0</span>
-            </a>
-            <a class="menu-item" onclick="navigateTo('notifications')">
-                <span class="icon">🔔</span>
+            </button>
+            <button class="menu-item" data-page="notifications" onclick="navigateTo('notifications')">
+                <svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>
                 <span class="label">Notifications</span>
                 <span class="badge" id="notificationBadge" style="display: none;">0</span>
-            </a>
-            <a class="menu-item" onclick="navigateTo('profile')">
-                <span class="icon">👤</span>
-                <span class="label">My Profile</span>
-            </a>
-            <a class="menu-item" onclick="navigateTo('alerts')">
-                <span class="icon">📋</span>
+            </button>
+            <button class="menu-item" data-page="nearby" onclick="navigateTo('nearby')">
+                <svg class="icon" aria-hidden="true"><use href="#i-people"/></svg>
+                <span class="label">Nearby helpers</span>
+            </button>
+            <button class="menu-item" data-page="alerts" onclick="navigateTo('alerts')">
+                <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
                 <span class="label">History</span>
-            </a>
-            <a class="menu-item" onclick="navigateTo('nearby')">
-                <span class="icon">👥</span>
-                <span class="label">Nearby</span>
-            </a>
-            <a class="menu-item" onclick="navigateTo('settings')">
-                <span class="icon">⚙️</span>
+            </button>
+            <button class="menu-item" data-page="profile" onclick="navigateTo('profile')">
+                <svg class="icon" aria-hidden="true"><use href="#i-person"/></svg>
+                <span class="label">My profile</span>
+            </button>
+            <button class="menu-item" data-page="settings" onclick="navigateTo('settings')">
+                <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
                 <span class="label">Settings</span>
+            </button>
+            <a class="menu-item" href="/privacy.html">
+                <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+                <span class="label">Privacy and safety</span>
             </a>
         </div>
-        
         <div class="menu-footer">
-            <a class="menu-item" onclick="logout()">
-                <span class="icon">🚪</span>
-                <span class="label">Logout</span>
-            </a>
+            <button class="menu-item" onclick="logout()">
+                <svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>
+                <span class="label">Log out</span>
+            </button>
         </div>
     </nav>
 
-    <!-- Connection Status -->
-    <div class="connection-bar" id="connectionBar">
-        <span id="connectionText">Connecting...</span>
-    </div>
-
+    <main id="screens">
     <!-- SCREEN 1: Login -->
     <div class="screen active" id="screen-login">
-        <div class="header">
-            <div class="logo">🆘</div>
+        <div class="welcome">
+            <svg class="mark" viewBox="0 0 96 96" aria-hidden="true">
+                <circle cx="48" cy="48" r="46" fill="none" stroke="#383860" stroke-width="2"/><circle cx="48" cy="48" r="26" fill="#d61f26"/>
+                <circle cx="80" cy="25" r="5" fill="#ffc95c"/><circle cx="17" cy="33" r="5" fill="#ffc95c"/><circle cx="55" cy="87" r="5" fill="#ffc95c"/>
+                <text x="48" y="54.5" fill="#fff" font-size="18" font-weight="800" text-anchor="middle">SOS</text>
+            </svg>
             <h1 class="app-title">{{APP_NAME}}</h1>
-            <p class="tagline">Emergency response network</p>
+            <p class="tagline">One tap calls the neighbours who can help you.</p>
         </div>
 
-        <p id="homeScreenHint" class="stat-card" style="display: none; margin-bottom: 20px; text-align: left; line-height: 1.5;">
-            📲 <strong>On an iPhone, do this first:</strong> tap Share, then <strong>Add to Home Screen</strong>.
+        <p id="homeScreenHint" class="stat-card" style="display: none;">
+            <strong>On an iPhone, do this first:</strong> tap Share, then <strong>Add to Home Screen</strong>.
             Open {{APP_NAME}} from its new icon and log in there. Then you log in only once, and alerts can reach you.
         </p>
         <form id="loginForm">
             <div class="form-group">
-                <label>Phone Number</label>
-                <input type="tel" id="loginPhone" placeholder="+447700900123" required>
-                <small id="phoneHint" style="color: #888; display: block; margin-top: 5px;">Start with + and your country code, for example +44 or +972</small>
+                <label for="loginPhone">Your phone number</label>
+                <input type="tel" id="loginPhone" autocomplete="tel" placeholder="+447700900123" aria-describedby="phoneHint" required>
+                <small id="phoneHint">Start with + and your country code, for example +44 or +972</small>
             </div>
 
-            <button type="submit" class="btn btn-primary">📱 Get a login code</button>
-            <p style="color: #888; font-size: 14px; text-align: center;">New here? We'll create your account next.</p>
+            <button type="submit" class="btn btn-primary">Get a login code</button>
+            <p class="muted">New here? We'll create your account next.</p>
         </form>
 
         <form id="codeForm" style="display: none;">
-            <div id="whatsappStep" style="display: none; text-align: center; margin-bottom: 24px;">
+            <div id="whatsappStep" style="display: none; margin-bottom: 24px;">
                 <p style="margin-bottom: 14px;"><strong>1.</strong> Send us the message that is ready for you in WhatsApp. We answer with your code.</p>
-                <a id="whatsappLink" class="btn btn-primary" target="_blank" rel="noopener"
-                   style="display: block; background: #1f7a48; text-decoration: none;">💬 Open WhatsApp</a>
-                <small style="color: #aaa; display: block; margin: 10px 0 20px;">Send it as it is, from the WhatsApp of
-                    <strong id="whatsappFrom"></strong>. Our number is <span id="whatsappNumber"></span>.</small>
+                <a id="whatsappLink" class="btn btn-success" target="_blank" rel="noopener">Open WhatsApp</a>
+                <p class="muted small" style="margin: 10px 0 20px;">Send it as it is, from the WhatsApp of
+                    <strong id="whatsappFrom"></strong>. Our number is <span id="whatsappNumber"></span>.</p>
                 <p><strong>2.</strong> Come back here and type the code.</p>
             </div>
             <div class="form-group">
@@ -664,67 +130,56 @@
                        pattern="[0-9]{6}" maxlength="6" placeholder="123456" required>
             </div>
 
-            <button type="submit" class="btn btn-primary">🔐 Log in</button>
+            <button type="submit" class="btn btn-primary">Log in</button>
             <button type="button" class="btn btn-secondary" id="textInstead" onclick="requestCode(document.getElementById('codePhone').textContent, 'sms')">No WhatsApp? Text me the code</button>
-            <button type="button" class="btn btn-secondary" onclick="showPhoneStep()">Use another number / resend</button>
+            <button type="button" class="btn btn-plain" onclick="showPhoneStep()">Use another number, or send the code again</button>
         </form>
 
-        <div style="text-align: center; margin-top: 30px; padding: 20px; background: #222; border-radius: 12px;">
-            <p style="color: #888; font-size: 14px;">🔒 Secure emergency response network</p>
-            <p style="color: #666; font-size: 12px; margin-top: 10px;">Your data is encrypted and protected</p>
-        </div>
+        <p class="small" style="margin-top: 28px;"><a href="/privacy.html">Privacy and safety</a></p>
     </div>
 
     <!-- SCREEN 1b: Registration -->
     <div class="screen" id="screen-register">
-        <div class="header">
-            <div class="logo">📝</div>
-            <h1 class="app-title">Create Account</h1>
-            <p class="tagline">Join the emergency network</p>
+        <div class="welcome" style="padding-bottom: 20px;">
+            <h1 class="app-title" style="margin: 0;">Create your account</h1>
         </div>
 
         <form id="registerForm">
             <div class="form-group">
-                <label>Phone Number *</label>
+                <label for="regName">Your full name</label>
+                <input type="text" id="regName" autocomplete="name" aria-describedby="nameHint" required>
+                <small id="nameHint">So that helpers know whom to look for.</small>
+            </div>
+            <div class="form-group">
+                <label for="regPhone">Phone number</label>
                 <input type="tel" id="regPhone" readonly>
             </div>
 
-            <div class="form-group">
-                <label>Full Name *</label>
-                <input type="text" id="regName" placeholder="Your full name" required>
-            </div>
-
             <details id="moreDetails" style="margin-bottom: 20px;">
-                <summary style="padding: 12px 0; color: #ccc; cursor: pointer;">Add more details (optional)</summary>
-            <div class="form-group">
-                <label>Date of Birth</label>
-                <input type="date" id="regDOB">
-            </div>
-
-            <div class="form-group">
-                <label>Home Address</label>
-                <button type="button" class="btn btn-secondary" id="useLocationBtn" onclick="fillAddressFromLocation()">
-                    📍 I'm at home: use my location
-                </button>
-                <div style="display: flex; gap: 10px;">
-                    <input type="text" id="regPostcode" placeholder="Postcode / ZIP code" autocomplete="postal-code" style="flex: 1;">
-                    <button type="button" class="btn btn-secondary" id="findPostcodeBtn" onclick="lookupPostcode()" style="width: auto; padding: 15px 20px; margin-bottom: 0;">
-                        🔍 Find
-                    </button>
+                <summary>Add more details (optional)</summary>
+                <div class="form-group">
+                    <label for="regDOB">Date of birth</label>
+                    <input type="date" id="regDOB" autocomplete="bday">
                 </div>
-                <select id="regAddressSelect" onchange="choosePlace(this.value)" style="display: none; margin-top: 10px;"></select>
-                <input type="text" id="regStreet" placeholder="Street and number" autocomplete="street-address" style="margin-top: 10px;">
-                <input type="text" id="regCity" placeholder="City" style="margin-top: 10px;">
-                <input type="text" id="regCountry" placeholder="Country" style="margin-top: 10px;">
-                <small style="color: #888; display: block; margin-top: 5px;">
-                    Address search by <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color: #888;">© OpenStreetMap</a>
-                </small>
-            </div>
 
-            <div class="form-group">
-                <label>Blood Type</label>
-                <select id="regBloodType">
-                    <option value="">Not specified</option>
+                <fieldset class="form-group">
+                    <legend class="form-title">Home address</legend>
+                    <button type="button" class="btn btn-secondary" id="useLocationBtn" onclick="fillAddressFromLocation()">I'm at home: use my location</button>
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                        <input type="text" id="regPostcode" aria-label="Postcode" placeholder="Postcode / ZIP code" autocomplete="postal-code" style="flex: 1; min-width: 0;">
+                        <button type="button" class="btn btn-secondary" id="findPostcodeBtn" onclick="lookupPostcode()" style="width: auto; margin: 0;">Find</button>
+                    </div>
+                    <select id="regAddressSelect" aria-label="Your area" onchange="choosePlace(this.value)" style="display: none; margin-bottom: 10px;"></select>
+                    <input type="text" id="regStreet" aria-label="Street and number" placeholder="Street and number" autocomplete="street-address">
+                    <input type="text" id="regCity" aria-label="City" placeholder="City" autocomplete="address-level2">
+                    <input type="text" id="regCountry" aria-label="Country" placeholder="Country" autocomplete="country-name">
+                    <small>Address search by <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></small>
+                </fieldset>
+
+                <div class="form-group">
+                    <label for="regBloodType">Blood type</label>
+                    <select id="regBloodType">
+                        <option value="">Not specified</option>
                     <option value="A+">A+</option>
                     <option value="A-">A-</option>
                     <option value="B+">B+</option>
@@ -733,108 +188,101 @@
                     <option value="AB-">AB-</option>
                     <option value="O+">O+</option>
                     <option value="O-">O-</option>
-                </select>
-            </div>
+                    </select>
+                </div>
             </details>
 
-            <p style="font-size: 14px; color: #aaa; margin-bottom: 16px;">
-                When you send an SOS, people nearby see your name and where you are. Those who come to help
-                also see your phone number, and can follow your location until the alert ends.
-                The {{APP_NAME}} team can see your alerts and your last known location, so that they can help.
-                When you are alerted to help someone, they also see your name, whether you saw the alert and what you
-                answered, and they can look up your phone number to call you.
-                They may not be watching, so in an emergency always call the emergency services too.
-            </p>
+            <h2 style="margin-bottom: 8px; font-size: 20px;">Who sees what</h2>
+            <ul class="promise">
+                <li><strong>When you send an SOS</strong>, people nearby see your name and where you are. Those who come to help
+                    also see your phone number, and can follow your location until the alert ends.</li>
+                <li><strong>When you are alerted to help someone</strong>, the {{APP_NAME}} team sees your name, whether you saw the alert and
+                    what you answered, and they can look up your phone number to call you.</li>
+                <li><strong>The {{APP_NAME}} team</strong> can see your alerts and your last known location, so that they can help.</li>
+            </ul>
+            <p class="danger-box">The team may not be watching. In an emergency, always call the emergency services too.</p>
 
-            <button type="submit" class="btn btn-primary">✅ Register</button>
-            <button type="button" class="btn btn-secondary" onclick="logout()">
-                ← Back to Login
-            </button>
+            <button type="submit" class="btn btn-primary">Create account</button>
+            <p class="small" style="margin: 4px 0 12px;">More in <a href="/privacy.html" target="_blank">Privacy and safety</a>.</p>
+            <button type="button" class="btn btn-plain" onclick="logout()">Back to login</button>
         </form>
     </div>
 
     <!-- SCREEN 2: Home (with SOS button) -->
     <div class="screen" id="screen-home">
-        <div class="dashboard-header">
-            <div class="user-info">
-                <h2 id="userNameDisplay">Welcome</h2>
-                <div class="status-indicator">
-                    <span class="status-dot"></span>
-                    <span id="nearbyCount">0 helpers nearby</span>
-                </div>
-            </div>
+        <div class="home-top">
+            <h1 id="userNameDisplay">{{APP_NAME}}</h1>
         </div>
 
-        <!-- Low, so that the SOS button stays where it is -->
-        <div id="noAlertsCard" class="stat-card" style="display: none; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 20px; text-align: left;">
-            <p id="noAlertsText" style="flex: 1; font-size: 14px;"></p>
-            <button class="btn btn-secondary" id="noAlertsEnd" style="width: auto; margin: 0; padding: 10px 16px; font-size: 14px;">Turn on</button>
+        <p id="connectionBar" class="danger-box" role="alert"></p>
+        <!-- Small, so that the SOS button stays in view -->
+        <div id="noAlertsCard" class="stat-card" style="display: none;">
+            <p id="noAlertsText"></p>
+            <button class="btn btn-secondary" id="noAlertsEnd">Turn on</button>
         </div>
-        <div id="toldCard" class="stat-card" style="display: none; margin-bottom: 20px; text-align: left;">
-            <p id="toldTitle" style="font-weight: 600; margin-bottom: 10px;"></p>
+        <div id="toldCard" class="stat-card" style="display: none;">
+            <p id="toldTitle" class="card-title"></p>
             <div id="toldList"></div>
             <button class="btn btn-secondary" id="toldCloseBtn" style="margin-top: 10px;">Close</button>
         </div>
         <!-- An SOS that has not reached the server yet -->
-        <div id="pendingSOS" role="alert" style="display: none; margin-bottom: 20px;">
-            <h2 id="pendingTitle" style="margin-bottom: 10px;"></h2>
+        <div id="pendingSOS" role="alert" style="display: none;">
+            <h2 id="pendingTitle"></h2>
             <p id="pendingProblem" class="danger-box"></p>
             <a id="pendingCall" class="btn call-btn"></a>
-            <button class="btn btn-primary" id="sendAlertConfirm">🚨 Send it now</button>
-            <button class="btn btn-primary" id="pendingSend">🆘 Yes, send it now</button>
+            <button class="btn btn-sos" id="sendAlertConfirm">Send it now</button>
+            <button class="btn btn-sos" id="pendingSend">Yes, send it now</button>
             <button class="btn btn-secondary" id="pendingCancel">I don't need help anymore</button>
         </div>
-        <div id="activeAlertSection" style="display: none; margin-bottom: 20px;">
-            <h3 style="margin-bottom: 10px;">Your Active Alert</h3>
-            <p id="alertQuestion" style="display: none; margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
+        <div id="activeAlertSection" style="display: none;">
+            <h2>Your SOS is active</h2>
+            <p id="alertQuestion" role="status" style="display: none;"></p>
             <p id="aloneWarning" class="danger-box" role="alert" style="display: none;"></p>
             <a id="callEmergency" class="btn call-btn"></a>
-            <div class="responders-list" id="respondersList" style="margin: 0 0 10px;">
+            <div id="respondersList" aria-live="polite">
                 <!-- Responders will be added here -->
             </div>
-            <button class="btn btn-success" id="safeBtn">✅ I'm Safe Now</button>
-            <button class="btn btn-secondary" id="moreHelpBtn" style="display: none; color: #ff4444;"></button>
-            <button class="btn btn-secondary" id="cancelAlertBtn">False Alarm</button>
-            <form id="detailsForm" class="form-group" style="margin-top: 10px;">
+            <button class="btn btn-success" id="safeBtn">I'm safe now</button>
+            <button class="btn btn-secondary btn-careful" id="moreHelpBtn" style="display: none;"></button>
+            <button class="btn btn-secondary" id="cancelAlertBtn">False alarm</button>
+            <form id="detailsForm" class="form-group">
                 <label for="alertDescription">Tell helpers more: what happened, floor, flat number</label>
                 <textarea id="alertDescription" rows="2" maxlength="1000"></textarea>
-                <button class="btn btn-secondary" id="sendDetailsBtn" style="margin-top: 8px;">Send to helpers</button>
+                <button class="btn btn-secondary" id="sendDetailsBtn">Send to helpers</button>
             </form>
         </div>
 
-        <div class="stats-grid">
-            <div class="stat-card">
-                <div class="stat-value" id="statAlerts">0</div>
-                <div class="stat-label">Active Alerts</div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-value" id="statResponded">0</div>
-                <div class="stat-label">Helped Others</div>
-            </div>
-        </div>
-
-        <button class="btn btn-success" id="tripCard" onclick="openJourney()" style="display: none; margin-top: 15px;"></button>
-        <div class="stat-card" id="soundHint" style="display: none; margin-top: 15px; border: 2px solid #ff4444;">
-            🔇 Tap anywhere to turn on the alarm sound
-        </div>
-        <div class="stat-card" id="notificationCard" style="display: none; margin-top: 15px;">
-            <p id="notificationCardText" style="font-size: 14px; color: #ccc;"></p>
-            <button class="btn btn-primary" id="enableNotificationsBtn" onclick="enableNotifications()" style="margin: 12px 0 0;">🔔 Turn on notifications</button>
+        <button class="btn btn-success" id="tripCard" onclick="openJourney()" style="display: none;"></button>
+        <div class="stat-card" id="soundHint" style="display: none;">Tap anywhere to turn on the alarm sound</div>
+        <div class="stat-card" id="notificationCard" style="display: none;">
+            <p id="notificationCardText"></p>
+            <button class="btn btn-primary" id="enableNotificationsBtn" onclick="enableNotifications()" style="margin-top: 12px;">Turn on notifications</button>
         </div>
 
         <div class="sos-container">
-            <p style="color: #888; margin-bottom: 20px;">Tap button in case of emergency</p>
-            <button class="sos-button" id="sosBtn">SOS</button>
+            <div class="rings">
+                <div class="ring wide"><span>3 km</span></div>
+                <div class="ring near"><span>1 km</span></div>
+                <div id="helperLights" aria-hidden="true"></div>
+                <button class="sos-button" id="sosBtn">SOS</button>
+            </div>
+            <p class="status-indicator" id="nearbyCount">Looking for helpers…</p>
+            <p class="sos-hint">Tap SOS, then say what is happening.</p>
         </div>
-        <button class="btn btn-secondary" id="homeTestSirenBtn" onclick="testSiren()">🔊 Test the Siren</button>
-
+        <div class="home-rest">
+            <div class="stats-grid">
+                <button onclick="navigateTo('live-alerts')"><span class="stat-value" id="statAlerts">0</span> active nearby</button>
+                <button onclick="navigateTo('alerts')"><span class="stat-value" id="statResponded">0</span> helped by you</button>
+            </div>
+            <button class="btn btn-plain" id="homeTestSirenBtn" onclick="testSiren()">Test the siren</button>
+        </div>
     </div>
 
     <!-- SCREEN 3: Send Alert (Type Selection) -->
     <div class="screen" id="screen-send-alert">
-        <div class="header">
-            <h1>Send Emergency Alert</h1>
-            <p class="tagline">Tap what is happening. Your SOS goes out by itself.</p>
+        <div class="header" style="margin-bottom: 14px;">
+            <h1>What is happening?</h1>
+            <p class="tagline">Tap one. Your SOS then goes out by itself.</p>
         </div>
 
         <div class="alert-types" id="alertTypes"></div>
@@ -845,351 +293,268 @@
     <!-- SCREEN 4: Profile -->
     <div class="screen" id="screen-profile">
         <div class="header">
-            <h1>My Profile</h1>
-            <p class="tagline">Your personal information</p>
-        </div>
-
-        <div class="dashboard-header" style="margin-bottom: 20px;">
-            <div class="user-info">
-                <h2 id="profileName">--</h2>
-                <p style="color: #888;" id="profilePhone">--</p>
-            </div>
+            <h1>My profile</h1>
         </div>
 
         <div class="form-group">
-            <label>Full Name</label>
-            <input type="text" id="profileNameInput" placeholder="Your name">
+            <label for="profileNameInput">Full name</label>
+            <input type="text" id="profileNameInput" autocomplete="name">
+            <small>You log in with <span id="profilePhone"></span></small>
         </div>
 
         <div class="form-group">
-            <label>Email</label>
-            <input type="email" id="profileEmailInput" placeholder="your@email.com">
+            <label for="profileEmailInput">Email</label>
+            <input type="email" id="profileEmailInput" autocomplete="email">
         </div>
 
+        <h2 style="margin: 28px 0 10px; font-size: 21px;">If you are hurt</h2>
         <div class="form-group">
-            <label>Blood Type</label>
+            <label for="profileBloodType">Blood type</label>
             <select id="profileBloodType">
                 <option value="">Not specified</option>
-                <option value="A+">A+</option>
-                <option value="A-">A-</option>
-                <option value="B+">B+</option>
-                <option value="B-">B-</option>
-                <option value="AB+">AB+</option>
-                <option value="AB-">AB-</option>
-                <option value="O+">O+</option>
-                <option value="O-">O-</option>
+                    <option value="A+">A+</option>
+                    <option value="A-">A-</option>
+                    <option value="B+">B+</option>
+                    <option value="B-">B-</option>
+                    <option value="AB+">AB+</option>
+                    <option value="AB-">AB-</option>
+                    <option value="O+">O+</option>
+                    <option value="O-">O-</option>
             </select>
         </div>
 
         <div class="form-group">
-            <label>Medical Notes</label>
-            <textarea id="profileMedicalNotes" rows="3" placeholder="Any medical conditions or allergies..."></textarea>
+            <label for="profileMedicalNotes">Medical notes</label>
+            <textarea id="profileMedicalNotes" rows="3" placeholder="Conditions, allergies, medicines"></textarea>
         </div>
 
         <div class="form-group">
-            <label>Emergency Contact Name</label>
-            <input type="text" id="profileEmergencyName" placeholder="Contact name">
+            <label for="profileEmergencyName">Emergency contact: name</label>
+            <input type="text" id="profileEmergencyName">
         </div>
 
         <div class="form-group">
-            <label>Emergency Contact Phone</label>
-            <input type="tel" id="profileEmergencyPhone" placeholder="+44...">
+            <label for="profileEmergencyPhone">Emergency contact: phone number</label>
+            <input type="tel" id="profileEmergencyPhone" placeholder="+44…">
         </div>
 
-        <label style="display: flex; gap: 12px; margin-bottom: 20px; cursor: pointer; line-height: 1.4;">
-            <input type="checkbox" id="profileShareMedical" style="width: 22px; height: 22px; flex-shrink: 0;">
+        <label class="switch" style="margin-bottom: 20px;">
+            <input type="checkbox" id="profileShareMedical">
             <span>When I send an SOS, show my blood type, medical notes and emergency contact to helpers who are coming to me.
                 Nobody else sees them.</span>
         </label>
 
-        <button class="btn btn-primary" onclick="saveProfile()">💾 Save Changes</button>
+        <button class="btn btn-primary" onclick="saveProfile()">Save changes</button>
         <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
     </div>
 
     <!-- SCREEN 5: Alert History -->
     <div class="screen" id="screen-alerts">
         <div class="header">
-            <h1>Alert History</h1>
-            <p class="tagline">Your past emergency alerts</p>
+            <h1>History</h1>
         </div>
 
-        <div id="alertsList">
-            <!-- Alerts will be loaded here -->
-            <div class="stat-card" style="text-align: center; padding: 40px;">
-                <div style="font-size: 48px; margin-bottom: 10px;">📋</div>
-                <p style="color: #888;">No alerts yet</p>
-            </div>
-        </div>
+        <div id="alertsList"></div>
 
-        <button class="btn btn-secondary" onclick="navigateTo('home')" style="margin-top: 20px;">Back</button>
+        <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
     </div>
 
     <!-- SCREEN 6: Live Alerts (All Active Incidents) -->
     <div class="screen" id="screen-live-alerts">
         <div class="header">
-            <h1>🚨 Live Alerts</h1>
-            <p class="tagline">Active emergencies near you</p>
+            <h1>Live alerts</h1>
         </div>
 
-        <div class="stats-grid" style="margin-bottom: 20px;">
-            <div class="stat-card">
-                <div class="stat-value" id="liveActiveCount" style="color: #ff4444;">0</div>
-                <div class="stat-label">Active Now</div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-value" id="liveTotalCount">0</div>
-                <div class="stat-label">All Alerts</div>
-            </div>
-        </div>
+        <div id="liveAlertsList"></div>
 
-        <div style="display: flex; gap: 10px; margin-bottom: 15px;">
-            <button class="btn btn-secondary" style="flex: 1; font-size: 14px; padding: 12px;" onclick="filterLiveAlerts('all')">All</button>
-            <button class="btn btn-secondary" style="flex: 1; font-size: 14px; padding: 12px;" onclick="filterLiveAlerts('active')">Active</button>
-            <button class="btn btn-secondary" style="flex: 1; font-size: 14px; padding: 12px;" onclick="filterLiveAlerts('my-responses')">My Responses</button>
-        </div>
-
-        <div id="liveAlertsList">
-            <div class="stat-card" style="text-align: center; padding: 40px;">
-                <div style="font-size: 48px; margin-bottom: 10px;">✅</div>
-                <p style="color: #888;">No active alerts</p>
-                <p style="color: #666; font-size: 12px; margin-top: 10px;">You're all clear!</p>
-            </div>
-        </div>
-
-        <button class="btn btn-secondary" onclick="navigateTo('home')" style="margin-top: 20px;">Back</button>
+        <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
     </div>
 
     <!-- SCREEN 7: Notification Center -->
     <div class="screen" id="screen-notifications">
         <div class="header">
-            <h1>🔔 Notifications</h1>
-            <p class="tagline">Your alerts and updates</p>
+            <h1>Notifications</h1>
         </div>
 
-        <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-            <button class="btn btn-secondary" style="flex: 1; font-size: 14px;" onclick="filterNotifications('all')">All</button>
-            <button class="btn btn-secondary" style="flex: 1; font-size: 14px;" onclick="filterNotifications('alert')">Alerts</button>
-            <button class="btn btn-secondary" style="flex: 1; font-size: 14px;" onclick="filterNotifications('response')">Responses</button>
-        </div>
+        <div id="notificationsList"></div>
 
-        <div id="notificationsList">
-            <div class="stat-card" style="text-align: center; padding: 40px;">
-                <div style="font-size: 48px; margin-bottom: 10px;">🔔</div>
-                <p style="color: #888;">No notifications</p>
-            </div>
-        </div>
-
-        <button class="btn btn-secondary" onclick="clearAllNotifications()" style="margin-top: 10px; background: #ff444422; color: #ff4444;">Clear All</button>
-        <button class="btn btn-secondary" onclick="navigateTo('home')" style="margin-top: 10px;">Back</button>
+        <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
+        <button class="btn btn-plain" id="clearNotificationsBtn" onclick="clearAllNotifications()">Clear all</button>
     </div>
 
     <!-- SCREEN 6: Nearby Helpers -->
     <div class="screen" id="screen-nearby">
         <div class="header">
-            <h1>Nearby Helpers</h1>
-            <p class="tagline">People who can respond to alerts</p>
+            <h1>Nearby helpers</h1>
         </div>
 
-        <div class="stat-card" style="margin-bottom: 20px;">
-            <div class="stat-value" id="nearbyOnline">0</div>
-            <div class="stat-label">Would get your SOS, within 3 km</div>
-            <p id="nearbyAsleep" style="display: none; color: #888; margin-top: 8px;"></p>
-        </div>
+        <p style="margin-bottom: 8px; font-size: 19px;"><strong id="nearbyOnline">0</strong> would get your SOS, within 3 km</p>
+        <p id="nearbyAsleep" class="muted" style="display: none;"></p>
+        <div id="nearbyList" style="margin-bottom: 20px;"></div>
 
-        <div class="responders-list" id="nearbyList">
-            <p style="color: #888; text-align: center; padding: 20px;">Loading nearby users...</p>
-        </div>
-
-        <button class="btn btn-secondary" onclick="navigateTo('home')" style="margin-top: 20px;">Back</button>
+        <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
     </div>
 
     <!-- SCREEN 7: Settings -->
     <div class="screen" id="screen-settings">
         <div class="header">
             <h1>Settings</h1>
-            <p class="tagline">Customize your preferences</p>
         </div>
 
         <div class="form-group">
-            <label>Alert Types I Can Receive</label>
-            <div id="receiveTypes" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px;"></div>
-        </div>
-
-        <div class="form-group">
-            <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
-                <input type="checkbox" id="settingsPush" checked style="width: auto;">
-                <span>Enable Push Notifications</span>
+            <label class="switch">
+                <input type="checkbox" id="settingsAvailable" checked>
+                <span><strong>I can help</strong><small>Off: nobody's SOS reaches you. You can still send your own.</small></span>
+            </label>
+            <label class="switch">
+                <input type="checkbox" id="settingsPush" checked>
+                <span><strong>Notifications</strong><small>Alerts also reach you while the app is closed.</small></span>
             </label>
         </div>
 
-        <div class="form-group">
-            <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
-                <input type="checkbox" id="settingsAvailable" checked style="width: auto;">
-                <span>Available to Receive Alerts</span>
-            </label>
-        </div>
+        <fieldset class="form-group">
+            <legend class="form-title">Alert me about</legend>
+            <div id="receiveTypes"></div>
+        </fieldset>
 
         <div class="form-group" id="sleepSettings">
-            <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
-                <input type="checkbox" id="sleepOn" style="width: auto;">
-                <span>🌙 Let me sleep at night</span>
+            <label class="switch">
+                <input type="checkbox" id="sleepOn">
+                <span><strong>Let me sleep at night</strong><small>People who are awake are always asked first.</small></span>
             </label>
             <div id="sleepDetails">
-                <div style="display: flex; align-items: center; gap: 10px; margin: 10px 0;">
-                    <label for="sleepFrom" style="margin: 0;">From</label>
-                    <input type="time" id="sleepFrom" style="width: auto; flex: 1; min-width: 0; padding: 12px 8px;">
-                    <label for="sleepTo" style="margin: 0;">to</label>
-                    <input type="time" id="sleepTo" style="width: auto; flex: 1; min-width: 0; padding: 12px 8px;">
+                <div class="times">
+                    <label for="sleepFrom">From</label>
+                    <input type="time" id="sleepFrom">
+                    <label for="sleepTo">to</label>
+                    <input type="time" id="sleepTo">
                 </div>
-                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
-                    <input type="checkbox" id="sleepWake" style="width: auto;">
-                    <span>Wake me if nobody else can help</span>
+                <label class="switch">
+                    <input type="checkbox" id="sleepWake">
+                    <span><strong>Wake me if nobody else can help</strong><small>At most once for each SOS.</small></span>
                 </label>
-                <p style="color: #888; font-size: 14px; margin-top: 8px;">People who are awake are always asked first. You are woken at most once for each SOS.</p>
             </div>
         </div>
 
+        <button class="btn btn-primary" onclick="saveSettings()">Save settings</button>
         <button class="btn btn-secondary" id="pauseBtn"></button>
-        <button class="btn btn-secondary" id="testSirenBtn" onclick="testSiren()">🔊 Test the Siren</button>
-        <button class="btn btn-primary" onclick="saveSettings()">💾 Save Settings</button>
+        <button class="btn btn-secondary" id="testSirenBtn" onclick="testSiren()">Test the siren</button>
         <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
+
+        <h2 style="margin: 32px 0 10px; font-size: 21px;">Your account</h2>
+        <button class="btn btn-secondary" id="logoutOthersBtn" onclick="logoutOthers()">Log out my other phones</button>
+        <button class="btn btn-secondary btn-careful" id="deleteAccountBtn" onclick="openModal('deleteModal')">Delete my account</button>
     </div>
+    </main>
 
     <!-- INCOMING ALERT MODAL -->
-    <div class="alert-modal" id="alertOverModal">
-        <div class="alert-content" style="border-color: #44ff44; text-align: center;">
-            <div class="alert-icon" style="font-size: 48px;">✅</div>
-            <h2 id="alertOverTitle" style="margin: 10px 0; overflow-wrap: anywhere;"></h2>
-            <p id="alertOverMessage" style="margin-bottom: 20px; font-size: 18px;"></p>
-            <a class="btn btn-secondary" id="alertOverCall" style="display: none; text-decoration: none;"></a>
+    <div class="alert-modal" id="alertOverModal" role="dialog" aria-modal="true" aria-labelledby="alertOverTitle" tabindex="-1">
+        <div class="alert-content is-good">
+            <h2 id="alertOverTitle"></h2>
+            <p id="alertOverMessage"></p>
+            <a class="btn btn-secondary" id="alertOverCall" style="display: none;"></a>
             <button class="btn btn-success" id="alertOverOk">OK</button>
         </div>
     </div>
     <!-- For the caller: a helper is there -->
-    <div class="alert-modal" id="arrivedModal" role="alert">
-        <div class="alert-content" style="border-color: #44ff44; text-align: center;">
-            <div style="font-size: 64px;">📍</div>
-            <h2 id="arrivedTitle" style="margin: 10px 0; font-size: 30px; color: #44ff44; overflow-wrap: anywhere;"></h2>
-            <p style="margin-bottom: 20px; font-size: 18px;">Help is here. If you can't see them, call out or phone them.</p>
+    <div class="alert-modal" id="arrivedModal" role="alertdialog" aria-modal="true" aria-labelledby="arrivedTitle" tabindex="-1">
+        <div class="alert-content is-good">
+            <h2 id="arrivedTitle"></h2>
+            <p>Help is here. If you can't see them, call out or phone them.</p>
             <div id="arrivedList"></div>
             <button class="btn btn-success" id="arrivedOk">OK</button>
         </div>
     </div>
-    <div class="alert-modal" id="incomingAlertModal">
+    <div class="alert-modal" id="incomingAlertModal" role="alertdialog" aria-modal="true" aria-labelledby="alertSender" tabindex="-1">
         <div class="alert-content">
-            <div class="alert-header">
-                <div class="alert-icon" style="font-size: 40px;">🚨</div>
-                <h2 class="alert-title">SOS ALERT!</h2>
-                <p id="alarmHint" style="display: none; margin-top: 10px; font-weight: 600;">🔇 Tap anywhere to hear the siren</p>
-                <p id="alertWarning" style="display: none; margin-top: 10px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
-            </div>
-
-            <div class="alert-details">
-                <div class="detail-row">
-                    <span class="detail-label">From:</span>
-                    <span class="detail-value" id="alertSender">--</span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label">Type:</span>
-                    <span class="detail-value" id="alertType">--</span>
-                </div>
-                <div class="detail-row" id="alertDetailsRow">
-                    <span class="detail-label">Details:</span>
-                    <span class="detail-value" id="alertDetails" style="text-align: right; padding-left: 12px; overflow-wrap: anywhere;"></span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label">Distance:</span>
-                    <span class="detail-value" id="alertDistance">--</span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label">ETA:</span>
-                    <span class="detail-value" id="alertETA">--</span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label">Location:</span>
-                    <span class="detail-value" id="alertLocation" style="text-align: right; padding-left: 12px;">--</span>
-                </div>
-                <p id="alertLocationNote" style="display: none; margin-top: 10px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
-            </div>
-
-            <p id="alertComing" style="display: none; margin-bottom: 15px; text-align: center; color: #44ff44;"></p>
-            <p id="alertEnough" style="display: none; margin-bottom: 15px; text-align: center; color: #44ff44;">✅ Enough people are helping, thank you</p>
-            <a class="btn btn-secondary" id="alertMapLink" target="_blank" rel="noopener"
-               style="display: block; text-align: center; text-decoration: none;">🗺️ See on map</a>
-            <div class="alert-answers">
-            <button class="btn btn-success" id="acceptAlertBtn">✅ I'm Coming!</button>
-            <button class="btn btn-secondary" id="declineAlertBtn">❌ Can't Help</button>
-            <button class="btn btn-secondary" id="closeAlertBtn" style="display: none; grid-column: span 2;">Close</button>
+            <p class="alert-banner alert-icon">SOS alert</p>
+            <p id="alarmHint" class="danger-box" style="display: none;">Tap anywhere to hear the siren</p>
+            <h2 id="alertSender"></h2>
+            <p id="alertType"></p>
+            <p id="alertWarning" class="danger-box" style="display: none;"></p>
+            <div id="alertDetailsRow" class="said"><span id="alertDetails"></span></div>
+            <dl class="trip">
+                <div><dt>Distance</dt><dd id="alertDistance">--</dd></div>
+                <div><dt>You would take</dt><dd id="alertETA">--</dd></div>
+            </dl>
+            <p id="alertLocation" class="place">--</p>
+            <p id="alertLocationNote" class="danger-box" style="display: none;"></p>
+            <p id="alertComing" class="good-note" style="display: none;"></p>
+            <p id="alertEnough" class="good-note" style="display: none;"></p>
+            <a class="btn btn-secondary" id="alertMapLink" target="_blank" rel="noopener">See on map</a>
+            <div class="alert-answers pair">
+                <button class="btn btn-success" id="acceptAlertBtn">I'm coming</button>
+                <button class="btn btn-secondary" id="declineAlertBtn">I can't help</button>
+                <button class="btn btn-secondary whole" id="closeAlertBtn" style="display: none;">Close</button>
             </div>
         </div>
     </div>
 
     <!-- NAVIGATION MODAL -->
-    <div class="alert-modal" id="navigationModal">
+    <div class="alert-modal" id="navigationModal" role="dialog" aria-modal="true" aria-labelledby="navSender" tabindex="-1">
         <div class="alert-content">
-            <div class="alert-header">
-                <div class="alert-icon" style="font-size: 32px;">🚗</div>
-                <h2 id="navSender">Navigation</h2>
-                <p id="navType" style="color: #ff4444; font-weight: 600; margin-top: 5px;"></p>
-                <p id="navWarning" style="display: none; margin-top: 10px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
-            </div>
+            <h2 id="navSender" class="alert-icon">Directions</h2>
+            <p id="navType" style="margin: 2px 0 14px; font-size: 19px; font-weight: 600;"></p>
+            <p id="navWarning" class="danger-box" style="display: none;"></p>
+            <p id="navLocationNote" class="danger-box" style="display: none;"></p>
+            <p id="navClaimNote" class="danger-box" style="display: none;"></p>
 
-            <p style="text-align: center; margin-bottom: 20px;">
-                Distance: <strong id="navDistance">--</strong> | 
-                ETA: <strong id="navETA">--</strong>
-            </p>
+            <dl class="trip">
+                <div><dt>Distance</dt><dd id="navDistance">--</dd></div>
+                <div><dt>Arriving in</dt><dd id="navETA">--</dd></div>
+            </dl>
+            <p class="place" id="navAddress"></p>
+            <p class="said" id="navDetails"></p>
+            <div id="navMedical" class="said" style="display: none;"></div>
 
-            <p style="text-align: center; margin-bottom: 20px;" id="navAddress"></p>
-            <p id="navLocationNote" style="display: none; margin-bottom: 20px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
-            <p id="navClaimNote" style="display: none; margin-bottom: 20px; padding: 10px; border-radius: 8px; background: #ffcc00; color: #000; font-weight: 600;"></p>
-            <p style="text-align: center; margin-bottom: 20px; overflow-wrap: anywhere;" id="navDetails"></p>
-            <div id="navMedical" style="display: none; margin-bottom: 20px; padding: 12px; border-radius: 8px; background: #222; overflow-wrap: anywhere;"></div>
-            <button class="btn btn-primary" id="findBtn" style="display: none;">🧭 Find them on a map</button>
-            <a class="btn btn-secondary" id="navCallLink" style="display: block; text-align: center; text-decoration: none;"></a>
-
+            <button class="btn btn-primary" id="findBtn" style="display: none;">Find them on a map</button>
             <div class="nav-links">
-                <a href="#" class="nav-link" id="wazeLink" target="_blank">
-                    <span class="icon">🗺️</span>
-                    <span class="label">Waze</span>
-                </a>
-                <a href="#" class="nav-link" id="googleLink" target="_blank">
-                    <span class="icon">🌐</span>
-                    <span class="label">Google</span>
-                </a>
-                <a href="#" class="nav-link" id="appleLink" target="_blank">
-                    <span class="icon">🍎</span>
-                    <span class="label">Apple</span>
-                </a>
+                <a href="#" class="btn btn-secondary" id="wazeLink" target="_blank">Waze</a>
+                <a href="#" class="btn btn-secondary" id="googleLink" target="_blank">Google</a>
+                <a href="#" class="btn btn-secondary" id="appleLink" target="_blank">Apple</a>
             </div>
+            <a class="btn btn-secondary" id="navCallLink"></a>
 
-            <button class="btn btn-success" id="markArrivedBtn" style="margin-top: 20px;">✅ I've Arrived</button>
-            <button class="btn btn-secondary" id="withdrawBtn" style="color: #ff4444;" onclick="withdraw(respondingAlertId)">❌ I Can't Come Anymore</button>
-            <button class="btn btn-success" id="endAlertBtn" style="display: none; margin-top: 20px;">✅ They're Safe: End the Alert</button>
-            <button class="btn btn-secondary" id="closeNavigationBtn" onclick="closeModal('navigationModal')">Close</button>
+            <button class="btn btn-success" id="markArrivedBtn">I've arrived</button>
+            <button class="btn btn-success" id="endAlertBtn" style="display: none;">They're safe: end the alert</button>
+            <button class="btn btn-secondary btn-careful" id="withdrawBtn" onclick="withdraw(respondingAlertId)">I can't come anymore</button>
+            <button class="btn btn-plain" id="closeNavigationBtn" onclick="closeModal('navigationModal')">Close</button>
         </div>
     </div>
 
     <!-- FIND THE CALLER, when close -->
-    <div class="alert-modal" id="findModal" style="padding: 0;">
-        <div style="display: flex; flex-direction: column; width: 100%; height: 100%; background: #1a1a2e;">
-            <div style="display: flex; align-items: center; gap: 15px; padding: 15px 20px; min-height: 96px;">
-                <div id="findArrow" aria-hidden="true" style="display: none; font-size: 52px; line-height: 1; color: #44ff44;">⬆</div>
+    <div class="alert-modal" id="findModal" role="dialog" aria-modal="true" aria-label="Find them on a map" tabindex="-1">
+        <div class="find">
+            <div class="find-top">
+                <div id="findArrow" aria-hidden="true" style="display: none;">⬆</div>
                 <div>
-                    <div><strong id="findDistance" style="font-size: 30px;">--</strong> <span id="findDirection"></span></div>
-                    <div id="findAccuracy" style="font-size: 14px; color: #ccc;"></div>
+                    <div><strong id="findDistance">--</strong> <span id="findDirection"></span></div>
+                    <div id="findAccuracy" class="small muted"></div>
                 </div>
             </div>
-            <div id="findMap" style="flex: 1; min-height: 0; background: #ddd;"></div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 15px 5px;">
-                <button class="btn btn-secondary" id="ringBtn" style="padding: 14px 5px; font-size: 16px;">🔔 Make their phone ring</button>
-                <a class="btn btn-secondary" id="findCall" style="padding: 14px 5px; font-size: 16px; text-align: center; text-decoration: none;">📞 Call</a>
-                <button class="btn btn-secondary" id="findClose" style="grid-column: span 2; padding: 14px;">Back to details</button>
+            <div id="findMap"></div>
+            <div class="pair">
+                <button class="btn btn-secondary" id="ringBtn">Make their phone ring</button>
+                <a class="btn btn-secondary" id="findCall">Call</a>
+                <button class="btn btn-secondary whole" id="findClose">Back to details</button>
             </div>
         </div>
     </div>
 
+    <!-- DELETE ACCOUNT -->
+    <div class="alert-modal" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteTitle" tabindex="-1">
+        <div class="alert-content">
+            <h2 id="deleteTitle">Delete your account?</h2>
+            <p style="margin: 10px 0;">This cannot be undone. Your name, phone number, profile, medical notes and location are deleted,
+                and all your phones are logged out. You will no longer get or send alerts.</p>
+            <p class="muted" style="margin-bottom: 20px;">Past alerts stay in the statistics, without your name, number, words or exact place.</p>
+            <button class="btn btn-secondary" onclick="closeModal('deleteModal')">Keep my account</button>
+            <button class="btn btn-secondary btn-careful" id="deleteConfirmBtn" onclick="deleteAccount()">Delete it forever</button>
+        </div>
+    </div>
+
     <!-- TOAST -->
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast" role="status"></div>
 
     <script>
         // Global state
@@ -1277,13 +642,10 @@
 
             // Alert type selection
             document.getElementById('alertTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
-                <div class="alert-type-btn" data-type="${type}">
-                    <div class="icon">${icon}</div>
-                    <div>${label}</div>
-                </div>
+                <button class="alert-type-btn" data-type="${type}"><span class="type-icon" aria-hidden="true">${icon}</span><span>${label}</span></button>
             `).join('');
             document.getElementById('receiveTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
-                <label style="display: flex; align-items: center; gap: 10px; margin: 0; background: #222; padding: 10px 15px; border-radius: 8px; cursor: pointer;">
+                <label class="switch">
                     <input type="checkbox" class="alert-type-checkbox" value="${type}" checked> <span>${icon} ${label}</span>
                 </label>
             `).join('');
@@ -1309,6 +671,7 @@
 
             // An SOS that is not sent yet
             document.getElementById('pendingCancel').addEventListener('click', () => {
+                logEvent('SOS called off before it was sent', { tries: failedTries });
                 setPendingSOS(null);
                 showToast('Your SOS was called off', 'success');
             });
@@ -1341,17 +704,22 @@
 
         // Connect to Socket.io
         function connectSocket() {
+            showConnection(false);
             socket = io(API_URL, { auth: { token: localStorage.getItem('rubisos_token') } });
 
             socket.on('connect_error', (error) => {
+                logProblem('cannot connect', { error: error.message });
                 if (error.message === 'unauthorized') endExpiredSession();
             });
 
             socket.on('connect', () => {
-                if (connectionWasLost) showToast('Connected again', 'success');
+                if (connectionWasLost) {
+                    logEvent('connected again');
+                    sendLog();
+                    showToast('Connected again', 'success');
+                }
                 connectionWasLost = false;
-                document.getElementById('connectionBar').classList.add('connected');
-                document.getElementById('connectionText').textContent = 'Connected';
+                showConnection(true);
 
                 // Register with server
                 registerWithServer();
@@ -1362,8 +730,11 @@
             socket.on('disconnect', (reason) => {
                 // Not when we reconnect on purpose, after the app was in the background
                 connectionWasLost = reason !== 'io client disconnect';
-                if (connectionWasLost) showToast('Connection lost. Trying again...', 'error');
-                document.getElementById('connectionBar').classList.remove('connected');
+                if (connectionWasLost) {
+                    logEvent('connection lost', { why: reason });
+                    showToast('Connection lost. Trying again...', 'error');
+                }
+                showConnection(false);
             });
 
             socket.on('registered', (data) => {
@@ -1438,7 +809,7 @@
                 setJourney(journey);
                 if (!message) return;
                 showToast(message, 'error', 10000);
-                addNotification({ type: 'response', title: '📍 New Position', message, timestamp: new Date() });
+                addNotification({ type: 'response', title: 'New position', message, timestamp: new Date() });
                 updateBadge('notificationBadge');
             });
 
@@ -1450,7 +821,7 @@
             // The person we are helping does not answer
             socket.on('alert-unanswered', ({ message }) => {
                 showToast(message, 'error', 10000);
-                addNotification({ type: 'response', title: '⚠️ No Answer', message, timestamp: new Date() });
+                addNotification({ type: 'response', title: 'No answer', message, timestamp: new Date() });
                 updateBadge('notificationBadge');
             });
 
@@ -1467,7 +838,7 @@
 
                 addNotification({
                     type: 'response',
-                    title: '🚗 Help Is on the Way',
+                    title: 'Help is on the way',
                     message: `${data.responderName} is on the way to you (${data.eta})`,
                     data: data,
                     timestamp: new Date()
@@ -1486,7 +857,7 @@
 
                 addNotification({
                     type: 'response',
-                    title: '📍 Help Has Arrived',
+                    title: 'Help has arrived',
                     message: `${data.responderName} has arrived. Phone: ${data.responderPhone}`,
                     data: data,
                     timestamp: new Date()
@@ -1510,7 +881,7 @@
                 const message = `${data.responderName} says they have arrived. Their location does not confirm it.`;
                 showToast(`❔ ${message}`, '', 8000);
                 alertCaller();
-                addNotification({ type: 'response', title: '❔ Is Your Helper There?', message, timestamp: new Date() });
+                addNotification({ type: 'response', title: 'Is your helper there?', message, timestamp: new Date() });
                 updateBadge('notificationBadge');
             });
 
@@ -1522,7 +893,7 @@
                     showAloneWarning();
                 }
                 showToast(message, 'error', 10000);
-                addNotification({ type: 'response', title: '⚠️ Helper Can No Longer Come', message, timestamp: new Date() });
+                addNotification({ type: 'response', title: 'A helper can no longer come', message, timestamp: new Date() });
                 updateBadge('notificationBadge');
             });
 
@@ -1570,6 +941,19 @@
 
         let connectionWasLost = false;
 
+        // Stays on the home screen for as long as the app is cut off: then it cannot do what people count on.
+        // Not during the few seconds it takes to connect.
+        let connectionTimer = null;
+        function showConnection(isConnected) {
+            const bar = document.getElementById('connectionBar');
+            clearTimeout(connectionTimer);
+            bar.classList.toggle('connected', isConnected);
+            if (isConnected) bar.textContent = '';
+            else connectionTimer = setTimeout(() => {
+                bar.textContent = `No connection. An SOS cannot go out or reach you now. In danger, call ${emergencyNumber(currentUser?.phone)}.`;
+            }, 5000);
+        }
+
         // The numbers on the home screen, after anything has happened
         let statsTimer = null;
         function refreshStats() {
@@ -1581,12 +965,23 @@
                 const { nearbyCount: count } = stats;
                 const { asleepCount: asleep = 0 } = stats;
                 document.getElementById('nearbyCount').textContent = `${count} helper${count === 1 ? '' : 's'} nearby${asleep ? `, ${asleep} more asleep` : ''}`;
-                document.querySelector('.status-indicator').classList.toggle('nobody', count + asleep === 0);
+                document.getElementById('nearbyCount').classList.toggle('nobody', count + asleep === 0);
+                showHelperLights(stats.nearbyKm);
                 document.getElementById('statAlerts').textContent = stats.activeAlerts;
                 document.getElementById('statResponded').textContent = stats.helped;
             }, 300);
         }
         setInterval(refreshStats, 30000); // people come and go
+
+        // A light for each helper around the SOS button. How far it is from the middle is real; the direction is not known.
+        function showHelperLights(distances) {
+            const [button, near, wide] = [29, 39, 50]; // % of the width: the edge of the button, 1 km and 3 km
+            document.getElementById('helperLights').innerHTML = distances.map((km, index) => {
+                const radius = km <= 1 ? button + 3 + km * (near - button - 3) : near + (Math.min(km, 3) - 1) / 2 * (wide - near);
+                const angle = (110 + (index * 137.5 + 200) % 320) * Math.PI / 180; // spread out, but not over the labels below
+                return `<i class="helper-light" style="left: ${50 + radius * Math.cos(angle)}%; top: ${50 + radius * Math.sin(angle)}%;"></i>`;
+            }).join('');
+        }
 
         // An iPhone keeps the app open for days, so it has to notice by itself that it is outdated.
         // Loading it again turns the sound off until a tap: only do it while someone is using it.
@@ -1615,6 +1010,7 @@
         let hiddenAt = 0;
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) lastUsedAt = Date.now();
+            if (pendingSOS || currentAlertId || journey) logEvent(document.hidden ? 'left the app during an SOS' : 'back in the app during an SOS');
             if (document.hidden) {
                 hiddenAt = Date.now();
                 if (pendingSOS) sendWithoutWaiting(); // they may be locking the phone, or calling 999
@@ -1629,6 +1025,7 @@
             try {
                 return await socket.timeout(REPLY_TIMEOUT).emitWithAck(event, data);
             } catch (error) {
+                logProblem('no answer', { request: event, sos: shortId(data?.alertId), connected: socket.connected, online: navigator.onLine });
                 return null;
             }
         }
@@ -1698,7 +1095,7 @@
             document.getElementById('loginForm').style.display = 'none';
             document.getElementById('codeForm').style.display = 'block';
             document.getElementById('whatsappStep').style.display = whatsapp ? 'block' : 'none';
-            document.getElementById('textInstead').style.display = whatsapp && canText ? 'block' : 'none';
+            document.getElementById('textInstead').style.display = whatsapp && canText ? '' : 'none';
             if (whatsapp) {
                 document.getElementById('whatsappLink').href = whatsapp.url;
                 document.getElementById('whatsappFrom').textContent = phone;
@@ -1902,6 +1299,7 @@
 
         // The type is chosen: the SOS goes out by itself, after a moment to call it off
         function startSOS(type) {
+            logEvent('SOS chosen', { connected: Boolean(socket?.connected), located: Boolean(currentLocation) });
             setPendingSOS({
                 requestId: newId(), // the same for every try, so that it never becomes two alerts
                 type,
@@ -1962,7 +1360,7 @@
             const number = emergencyNumber(currentUser?.phone);
             ['callEmergency', 'pendingCall'].forEach(id => {
                 document.getElementById(id).href = `tel:${number}`;
-                document.getElementById(id).textContent = `📞 Call ${number}`;
+                document.getElementById(id).textContent = `Call ${number}`;
             });
         }
 
@@ -1979,7 +1377,7 @@
             if (sos) localStorage.setItem(PENDING_SOS, JSON.stringify(sos));
             else localStorage.removeItem(PENDING_SOS);
             document.getElementById('pendingSOS').style.display = sos ? 'block' : 'none';
-            if (sos) showPendingSOS('⏳ Sending your SOS...', '');
+            if (sos) showPendingSOS('Sending your SOS…', '');
             updateHome();
         }
 
@@ -1987,10 +1385,10 @@
             document.getElementById('pendingTitle').textContent = title;
             document.getElementById('pendingProblem').textContent = problem;
             document.getElementById('pendingProblem').style.display = problem ? 'block' : 'none';
-            document.getElementById('pendingSend').style.display = isQuestion ? 'block' : 'none';
+            document.getElementById('pendingSend').style.display = isQuestion ? '' : 'none';
         }
 
-        const showNotSent = (problem) => showPendingSOS('🔴 YOUR SOS IS NOT SENT YET',
+        const showNotSent = (problem) => showPendingSOS('Your SOS is NOT sent yet',
             `${problem} We keep trying while {{APP_NAME}} is open. Don't wait: call ${emergencyNumber(currentUser?.phone)} now.`);
 
         const isTooOld = (sos) => Date.now() - sos.lastTriedAt > ASK_AGAIN_AFTER;
@@ -2001,13 +1399,14 @@
             const sos = pendingSOS;
             if (isTooOld(sos)) {
                 const time = new Date(sos.lastTriedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                showPendingSOS('🔴 YOUR SOS WAS NEVER SENT', `It is from ${time}. Do you still need help?`, true);
+                logProblem('SOS was never sent', { minutes: Math.round((Date.now() - sos.lastTriedAt) / 60000) });
+                showPendingSOS('Your SOS was NEVER sent', `It is from ${time}. Do you still need help?`, true);
                 return;
             }
 
             const wait = (sos.sendAt || 0) - Date.now();
-            document.getElementById('sendAlertConfirm').style.display = wait > 0 ? 'block' : 'none';
-            document.getElementById('pendingCall').style.display = wait > 0 ? 'none' : 'block';
+            document.getElementById('sendAlertConfirm').style.display = wait > 0 ? '' : 'none';
+            document.getElementById('pendingCall').style.display = wait > 0 ? 'none' : '';
             document.getElementById('pendingCancel').textContent = wait > 0 ? 'Cancel' : "I don't need help anymore";
             if (wait > 0) {
                 const { icon, label } = typeInfo(sos.type);
@@ -2015,7 +1414,7 @@
                 sosTimer = setTimeout(trySOS, wait % 1000 || 1000);
                 return;
             }
-            if (failedTries === 0) showPendingSOS('⏳ Sending your SOS...', '');
+            if (failedTries === 0) showPendingSOS('Sending your SOS…', '');
 
             isTryingSOS = true;
             sos.lastTriedAt = Date.now();
@@ -2036,6 +1435,7 @@
                 trySOS(); // called off meanwhile, and perhaps another one was made
             } else if (problem) {
                 failedTries += 1;
+                logProblem('SOS not sent yet', { error: problem, tries: failedTries });
                 showNotSent(problem);
                 sosTimer = setTimeout(trySOS, RETRY_SOS_AFTER);
             }
@@ -2049,7 +1449,7 @@
                 return 'There is no connection to {{APP_NAME}}.';
             }
 
-            await findFreshLocation();
+            await findLocationForSOS();
             if (!currentLocation) {
                 return isLocationBlocked
                     ? "We don't know where you are. Turn on location for {{APP_NAME}} in your phone's settings."
@@ -2084,6 +1484,7 @@
                 return null;
             }
 
+            logEvent('SOS sent', { sos: shortId(result.alertId), tries: failedTries + 1, active: result.isActive });
             setPendingSOS(null);
             if (!result.isActive) return null; // it arrived earlier, and has ended since
             showActiveAlert(result.alert);
@@ -2093,7 +1494,7 @@
         }
 
         // Waits for GPS, but not long: an SOS with an older position is better than none
-        async function findFreshLocation() {
+        async function findLocationForSOS() {
             if (Date.now() - locatedAt < FRESH_FOR) return;
             const fresh = getCurrentLocation(true);
             await (currentLocation ? Promise.race([fresh, new Promise(resolve => setTimeout(resolve, LOCATION_WAIT))]) : fresh);
@@ -2121,8 +1522,8 @@
             const number = emergencyNumber(currentUser?.phone);
             let warning = '';
             if (isAlone && question !== 'ended') {
-                if (helpersNotified === 0) warning = `⚠️ No helpers are nearby. Call ${number} now.`;
-                else if (isWidened) warning = `⚠️ Nobody is coming yet. Call ${number} now.`;
+                if (helpersNotified === 0) warning = `No helpers are nearby. Call ${number} now.`;
+                else if (isWidened) warning = `Nobody is coming yet. Call ${number} now.`;
             }
             if (isTest && question !== 'ended') warning = `🧪 Test mode: only the testers are alerted. In a real emergency, call ${number}.`;
             document.getElementById('aloneWarning').textContent = warning;
@@ -2144,17 +1545,17 @@
             alertQuestion = question;
             const questionBox = document.getElementById('alertQuestion');
             questionBox.textContent = {
-                arrived: '📍 Help has arrived. Are you safe now?',
-                still: '❓ Do you still need help?',
+                arrived: 'Help has arrived. Are you safe now?',
+                still: 'Do you still need help?',
                 ended: `${endedBy} ended your alert. Are you safe?`
             }[question] || '';
             questionBox.style.display = question ? 'block' : 'none';
 
             const moreHelpBtn = document.getElementById('moreHelpBtn');
             const isMore = canAskMore && question !== 'ended' && question !== 'still';
-            moreHelpBtn.textContent = isMore ? '🆘 I Still Need More Help' : '🆘 I Still Need Help';
-            moreHelpBtn.style.display = canAskMore || question ? 'block' : 'none';
-            document.getElementById('cancelAlertBtn').style.display = question === 'ended' ? 'none' : 'block';
+            moreHelpBtn.textContent = isMore ? 'I still need more help' : 'I still need help';
+            moreHelpBtn.style.display = canAskMore || question ? '' : 'none';
+            document.getElementById('cancelAlertBtn').style.display = question === 'ended' ? 'none' : '';
             document.getElementById('activeAlertSection').style.display = 'block';
             // Not while they are typing
             const details = document.getElementById('alertDescription');
@@ -2180,10 +1581,9 @@
             const names = arrived.map(r => r.responderName).join(' and ');
             document.getElementById('arrivedTitle').textContent = `${names} ${arrived.length === 1 ? 'has' : 'have'} arrived`;
             document.getElementById('arrivedList').innerHTML = arrived.map(r => `
-                <a class="btn btn-secondary" href="tel:${escapeHtml(r.responderPhone)}"
-                   style="display: block; text-decoration: none; overflow-wrap: anywhere;">📞 Call ${escapeHtml(r.responderName)}</a>
+                <a class="btn btn-secondary break" href="tel:${escapeHtml(r.responderPhone)}">Call ${escapeHtml(r.responderName)}</a>
             `).join('');
-            document.getElementById('arrivedModal').classList.add('active');
+            openModal('arrivedModal');
             if (isNews) alertCaller();
         }
 
@@ -2243,10 +1643,16 @@
 
         // We no longer need help: reason is 'safe' or 'false-alarm'
         async function finishAlert(reason, thanks) {
-            if (!currentAlertId) return;
+            if (!currentAlertId) {
+                logProblem('tapped the end of an SOS, but there is none');
+                return;
+            }
 
+            const sos = shortId(currentAlertId);
+            logEvent('tapped the end of the SOS', { sos, reason, connected: socket.connected });
             const result = await request('cancel-alert', { alertId: currentAlertId, reason });
             if (!result || !result.success) {
+                logProblem('SOS did not end', { sos, error: result ? result.error : 'no answer' });
                 showToast('Could not cancel: your alert is still active. Please try again.', 'error');
                 return;
             }
@@ -2269,10 +1675,10 @@
             document.getElementById('alertOverTitle').textContent = news.title;
             document.getElementById('alertOverMessage').textContent = news.message;
             const call = document.getElementById('alertOverCall');
-            call.style.display = news.senderPhone ? 'block' : 'none';
-            call.textContent = `📞 Call ${news.senderPhone}`;
+            call.style.display = news.senderPhone ? '' : 'none';
+            call.textContent = `Call ${news.senderPhone}`;
             call.href = `tel:${news.senderPhone}`;
-            document.getElementById('alertOverModal').classList.add('active');
+            openModal('alertOverModal');
             if (isNew) playChime();
         }
 
@@ -2291,16 +1697,14 @@
             document.getElementById('toldCard').style.display = data ? 'block' : 'none';
             if (!data) return;
             document.getElementById('toldTitle').textContent = {
-                safe: '✅ These helpers were told you are safe:',
-                'false-alarm': '✅ These helpers were told it was a false alarm:',
-                ended: '✅ These helpers were told the alert is over:'
+                safe: 'These helpers were told you are safe:',
+                'false-alarm': 'These helpers were told it was a false alarm:',
+                ended: 'These helpers were told the alert is over:'
             }[data.reason];
             document.getElementById('toldList').innerHTML = data.helpers.map(({ name, phone, knowsEnd }) => `
-                <p style="display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px;">
-                    <span style="overflow-wrap: anywhere;">${escapeHtml(name)}<br>
-                        <a href="tel:${escapeHtml(phone)}" style="color: #44ff44; font-size: 14px;">📞 ${escapeHtml(phone)}</a>
-                    </span>
-                    <span style="white-space: nowrap;">${knowsEnd ? '👍 Has read it' : '⏳ Not seen yet'}</span>
+                <p class="told">
+                    <span class="break"><strong>${escapeHtml(name)}</strong>${phone ? `<br><a href="tel:${escapeHtml(phone)}">Call ${escapeHtml(phone)}</a>` : ''}</span>
+                    <span style="white-space: nowrap;">${knowsEnd ? '👍 Has read it' : 'Not seen yet'}</span>
                 </p>
             `).join('');
         }
@@ -2378,7 +1782,7 @@
 
             addNotification({
                 type: 'alert',
-                title: '🆘 SOS Alert!',
+                title: 'SOS alert',
                 message: `${data.senderName} needs help: ${typeInfo(data.emergencyType).label}`,
                 data: data,
                 timestamp: new Date()
@@ -2390,7 +1794,7 @@
         const typeInfo = (type) => ALERT_TYPES[type] || ALERT_TYPES.other;
 
         function showWarning(id, warning) {
-            showNote(id, warning ? `⚠️ ${warning}` : '');
+            showNote(id, warning || '');
         }
 
         function showNote(id, note) {
@@ -2411,8 +1815,8 @@
             document.getElementById('acceptAlertBtn').style.display = needsHelpers ? '' : 'none';
             document.getElementById('declineAlertBtn').style.display = needsHelpers ? '' : 'none';
             document.getElementById('closeAlertBtn').style.display = isReview ? '' : 'none';
-            showNote('alertEnough', needsHelpers ? '' : '✅ Enough people are helping, thank you');
-            showNote('alertComing', responderCount > 0 ? `👥 ${responderCount === 1 ? '1 person is' : `${responderCount} people are`} helping` : '');
+            showNote('alertEnough', needsHelpers ? '' : 'Enough people are helping, thank you');
+            showNote('alertComing', responderCount > 0 ? `${responderCount === 1 ? '1 person is' : `${responderCount} people are`} helping` : '');
             document.getElementById('alertDistance').textContent = data.distance;
             document.getElementById('alertETA').textContent = data.eta;
             document.getElementById('alertLocation').textContent = data.address;
@@ -2420,7 +1824,7 @@
             document.getElementById('alertMapLink').href =
                 `https://www.google.com/maps/search/?api=1&query=${data.location.lat},${data.location.lng}`;
 
-            document.getElementById('incomingAlertModal').classList.add('active');
+            openModal('incomingAlertModal');
             reportSeen();
         }
 
@@ -2453,7 +1857,7 @@
             respondingAlertId = data ? data.alertId : null;
             shareLocationWhileComing();
             const card = document.getElementById('tripCard');
-            card.style.display = data ? 'block' : 'none';
+            card.style.display = data ? '' : 'none';
             if (!data) {
                 closeModal('navigationModal');
                 showMedical(null);
@@ -2476,7 +1880,7 @@
             document.getElementById('navDistance').textContent = data.distance;
             document.getElementById('navETA').textContent = data.eta.formatted;
             document.getElementById('navCallLink').href = `tel:${data.senderPhone}`;
-            document.getElementById('navCallLink').textContent = `📞 Call ${data.senderPhone}`;
+            document.getElementById('navCallLink').textContent = `Call ${data.senderPhone}`;
 
             document.getElementById('wazeLink').href = data.waze;
             document.getElementById('googleLink').href = data.googleMaps;
@@ -2485,10 +1889,10 @@
             const isClaim = !hasArrived && Boolean(data.saysArrived);
             showNote('navClaimNote', isClaim
                 ? `Your arrival is not confirmed: your phone's location does not match yet. Get closer, or ask ${data.senderName} to tap "They are with me".` : '');
-            document.getElementById('markArrivedBtn').textContent = isClaim ? '🔄 Check my location again' : "✅ I've Arrived";
-            document.getElementById('markArrivedBtn').style.display = hasArrived ? 'none' : 'block';
-            document.getElementById('withdrawBtn').style.display = hasArrived ? 'none' : 'block';
-            document.getElementById('endAlertBtn').style.display = hasArrived ? 'block' : 'none';
+            document.getElementById('markArrivedBtn').textContent = isClaim ? 'Check my location again' : "I've arrived";
+            document.getElementById('markArrivedBtn').style.display = hasArrived ? 'none' : '';
+            document.getElementById('withdrawBtn').style.display = hasArrived ? 'none' : '';
+            document.getElementById('endAlertBtn').style.display = hasArrived ? '' : 'none';
         }
 
         // Only what the caller agreed to share
@@ -2497,15 +1901,15 @@
             box.style.display = medical ? 'block' : 'none';
             const { bloodType, notes, contact } = medical || {};
             box.innerHTML = [
-                bloodType && `🩸 Blood type: <strong>${escapeHtml(bloodType)}</strong>`,
-                notes && `⚕️ ${escapeHtml(notes)}`,
-                contact && `👪 ${escapeHtml(contact.name || 'Emergency contact')}:
-                    <a href="tel:${escapeHtml(contact.phone)}" style="color: #44ff44;">${escapeHtml(contact.phone)}</a>`
+                bloodType && `Blood type: <strong>${escapeHtml(bloodType)}</strong>`,
+                notes && `Notes: ${escapeHtml(notes)}`,
+                contact && `${escapeHtml(contact.name || 'Emergency contact')}:
+                    <a href="tel:${escapeHtml(contact.phone)}" >${escapeHtml(contact.phone)}</a>`
             ].filter(Boolean).map(line => `<p style="margin: 4px 0;">${line}</p>`).join('');
         }
 
         function openJourney() {
-            document.getElementById('navigationModal').classList.add('active');
+            openModal('navigationModal');
         }
 
         // Adds someone who is helping to the list, or updates them if they are already on it
@@ -2530,8 +1934,8 @@
                 ${data.saysArrived ? '<span style="width: 100%;">Not confirmed by their location. If you cannot see them, call them.</span>' : ''}
                 <span>${hasArrived || data.saysArrived ? '' : `<span class="responder-eta">${escapeHtml(data.eta)}</span> `}${escapeHtml(distance)}</span>
                 <span class="responder-age"></span>
-                ${data.saysArrived ? '<button class="btn btn-success confirm-arrival" style="margin: 0;">✅ They are with me</button>' : ''}
-                <a href="tel:${escapeHtml(data.responderPhone)}">📞 Call ${escapeHtml(data.responderPhone)}</a>
+                ${data.saysArrived ? '<button class="btn btn-success confirm-arrival" style="margin: 0;">They are with me</button>' : ''}
+                <a href="tel:${escapeHtml(data.responderPhone)}">Call ${escapeHtml(data.responderPhone)}</a>
             `;
             item.querySelector('.confirm-arrival')?.addEventListener('click', async () => {
                 const result = await request('confirm-arrival', { alertId: currentAlertId, phone: data.responderPhone });
@@ -2604,32 +2008,28 @@
         function showScreen(screenId) {
             document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
             document.getElementById(screenId).classList.add('active');
+            // Without an account there is nothing in the menu that works
+            document.body.classList.toggle('is-guest', ['screen-login', 'screen-register'].includes(screenId));
+            document.querySelectorAll('.menu-item[data-page]').forEach(item => {
+                const isCurrent = screenId === `screen-${item.dataset.page}`;
+                item.classList.toggle('active', isCurrent);
+                if (isCurrent) item.setAttribute('aria-current', 'page');
+                else item.removeAttribute('aria-current');
+            });
             window.scrollTo(0, 0);
             closeMenu();
         }
 
-        function toggleMenu() {
-            document.getElementById('menuBtn').classList.toggle('active');
-            document.getElementById('sideMenu').classList.toggle('active');
-            document.getElementById('menuOverlay').classList.toggle('active');
+        function showMenu(isOpen) {
+            document.getElementById('sideMenu').classList.toggle('active', isOpen);
+            document.getElementById('menuOverlay').classList.toggle('active', isOpen);
+            document.getElementById('menuBtn').setAttribute('aria-expanded', isOpen);
         }
-
-        function closeMenu() {
-            document.getElementById('menuBtn').classList.remove('active');
-            document.getElementById('sideMenu').classList.remove('active');
-            document.getElementById('menuOverlay').classList.remove('active');
-        }
+        const toggleMenu = () => showMenu(!document.getElementById('sideMenu').classList.contains('active'));
+        const closeMenu = () => showMenu(false);
+        document.addEventListener('keydown', ({ key }) => { if (key === 'Escape') closeMenu(); });
 
         function navigateTo(page) {
-            // Update menu active state only if called from menu
-            if (event && event.target) {
-                const menuItem = event.target.closest('.menu-item');
-                if (menuItem) {
-                    document.querySelectorAll('.menu-item').forEach(item => item.classList.remove('active'));
-                    menuItem.classList.add('active');
-                }
-            }
-
             switch(page) {
                 case 'home':
                     showScreen('screen-home');
@@ -2674,10 +2074,37 @@
             endLocalSession('Logged out');
         }
 
+        async function logoutOthers() {
+            const count = await callAccount('/api/auth/logout-others', 'POST');
+            if (count === null) return;
+            showToast(count === 0 ? 'You are not logged in on any other phone' : 'Your other phones are logged out', 'success', 5000);
+        }
+
+        async function deleteAccount() {
+            if (await callAccount('/api/users/me', 'DELETE') === null) return;
+            closeModal('deleteModal');
+            endLocalSession('Your account is deleted');
+        }
+
+        // Resolves with the number in the answer, or null after saying what went wrong
+        async function callAccount(path, method) {
+            try {
+                const data = await api(path, { method });
+                if (!data.success) throw new Error(data.error);
+                return data.count ?? 0;
+            } catch (error) {
+                console.error(error);
+                showToast(`Not done: ${error.message}`, 'error', 8000);
+                return null;
+            }
+        }
+
         // Forgets everything about this user, so the next person on this device sees none of it
         function endLocalSession(message) {
+            closeLog(); // while it is still clear whose it is
             ['user', 'token', 'notifications', 'responses'].forEach(key => localStorage.removeItem(`rubisos_${key}`));
             if (socket) socket.disconnect();
+            showConnection(true); // nobody is logged in, so there is nothing to warn about
             currentUser = null;
             setPendingSOS(null);
             currentAlertId = null;
@@ -2687,6 +2114,7 @@
             showWhoKnows(null);
             hideActiveAlert();
             notifications = [];
+            ['liveAlertBadge', 'notificationBadge'].forEach(clearBadge);
             activeLiveAlerts = [];
             myResponses.clear();
             document.getElementById('activeAlertSection').style.display = 'none';
@@ -2704,6 +2132,7 @@
         // The server no longer knows this login. Reloading also picks up a new version of the app.
         function endExpiredSession() {
             const lostSOS = Boolean(pendingSOS);
+            logProblem('login ended by the server', { unsentSOS: lostSOS });
             endLocalSession('');
             sessionStorage.setItem('rubisos_expired', lostSOS ? 'sos' : '1');
             location.reload();
@@ -2712,7 +2141,6 @@
         // Load profile data
         function loadProfile() {
             if (!currentUser) return;
-            document.getElementById('profileName').textContent = currentUser.name;
             document.getElementById('profilePhone').textContent = currentUser.phone;
             document.getElementById('profileNameInput').value = currentUser.name || '';
             document.getElementById('profileEmailInput').value = currentUser.email || '';
@@ -2721,7 +2149,6 @@
             document.getElementById('profileMedicalNotes').value = currentUser.medicalNotes || '';
             document.getElementById('profileEmergencyName').value = currentUser.emergencyContact?.name || '';
             document.getElementById('profileEmergencyPhone').value = currentUser.emergencyContact?.phone || '';
-            document.getElementById('menuUserName').textContent = currentUser.name;
         }
 
         // Save profile
@@ -2776,27 +2203,17 @@
                 if (!data.success) throw new Error(data.error);
                 
                 const container = document.getElementById('alertsList');
-                if (data.alerts && data.alerts.length > 0) {
-                    container.innerHTML = data.alerts.map(alert => `
-                        <div class="stat-card" style="margin-bottom: 10px; text-align: left;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                                <span style="font-weight: 600;">${typeInfo(alert.type).icon} ${typeInfo(alert.type).label}</span>
-                                <span style="color: ${alert.status === 'active' ? '#ff4444' : '#888'};">${{ active: 'Active', resolved: 'Over', cancelled: 'False alarm' }[alert.status]}</span>
-                            </div>
-                            <p>${alert.isMine ? 'You asked for help' : `You helped ${escapeHtml(alert.senderName)}`}</p>
-                            <p style="color: #888; font-size: 12px; margin-top: 5px;">${new Date(alert.createdAt).toLocaleString()}</p>
-                            <p style="margin-top: 5px;">${escapeHtml(alert.address)}</p>
-                            <p style="color: #888; margin-top: 5px;">${alert.responderCount === 1 ? '1 person' : `${alert.responderCount} people`} responded</p>
+                container.innerHTML = data.alerts.map(alert => `
+                    <div class="stat-card">
+                        <div class="card-top">
+                            <span class="card-title">${typeInfo(alert.type).icon} ${typeInfo(alert.type).label}</span>
+                            <span class="muted">${{ active: 'Active', resolved: 'Over', cancelled: 'False alarm' }[alert.status]}</span>
                         </div>
-                    `).join('');
-                } else {
-                    container.innerHTML = `
-                        <div class="stat-card" style="text-align: center; padding: 40px;">
-                            <div style="font-size: 48px; margin-bottom: 10px;">📋</div>
-                            <p style="color: #888;">No alerts yet</p>
-                        </div>
-                    `;
-                }
+                        <p>${alert.isMine ? 'You asked for help' : `You helped ${escapeHtml(alert.senderName)}`}</p>
+                        <p>${escapeHtml(alert.address)}</p>
+                        <p class="muted small">${formatTime(alert.createdAt)}, ${alert.responderCount === 1 ? '1 person' : `${alert.responderCount} people`} responded</p>
+                    </div>
+                `).join('') || describeEmpty('No alerts yet', 'The SOS alerts you send, and those you help with, are kept here.');
             } catch (error) {
                 console.error('Failed to load alerts:', error);
                 showToast('Could not load your alerts. Please try again.', 'error');
@@ -2816,25 +2233,16 @@
                 showNote('nearbyAsleep', asleep ? `🌙 ${asleep} more ${asleep === 1 ? 'is' : 'are'} asleep, and woken if nobody else can help` : '');
                 
                 const container = document.getElementById('nearbyList');
-                if (data.helpers.length > 0) {
-                    container.innerHTML = data.helpers.map(helper => `
-                        <div class="responder-item">
-                            <div style="display: flex; align-items: center; gap: 10px;">
-                                <span style="font-size: 24px;">👤</span>
-                                <div>
-                                    <div class="responder-name">Helper</div>
-                                    <div style="color: #888; font-size: 12px;">${escapeHtml(helper.distance)} km away</div>
-                                </div>
-                            </div>
-                            <span style="color: ${helper.isOnline ? '#44ff44' : '#aaa'}; font-size: 12px; text-align: right;">${helper.isOnline ? '● App open' : 'App closed, gets a notification'}</span>
-                        </div>
-                    `).join('');
-                } else {
-                    container.innerHTML = `<p style="color: #888; text-align: center; padding: 20px;">${asleep ? 'Nobody is awake within 3 km' : 'There are no helpers within 3 km yet'}</p>`;
-                }
+                container.innerHTML = data.helpers.map(helper => `
+                    <div class="responder-item">
+                        <span class="responder-name">${escapeHtml(helper.distance)} km away</span>
+                        <span class="muted">${helper.isOnline ? 'App open' : 'App closed, gets a notification'}</span>
+                    </div>
+                `).join('') || describeEmpty(...(asleep ? ['Nobody is awake within 3 km', 'Those who allow it are woken if nobody else can help.'] : ['There are no helpers within 3 km yet',
+                    'Ask neighbours you trust to install {{APP_NAME}}. Until then, an SOS here may reach nobody.']));
             } catch (error) {
                 console.error('Failed to load nearby:', error);
-                document.getElementById('nearbyList').innerHTML = '<p style="color: #ff4444; text-align: center; padding: 20px;">Could not load. Please try again.</p>';
+                document.getElementById('nearbyList').innerHTML = describeEmpty('Could not load', 'Check your connection and open this page again.');
             }
         }
 
@@ -2890,62 +2298,34 @@
                 notifications = JSON.parse(saved);
             }
             
-            renderNotifications('all');
+            renderNotifications();
         }
 
-        function renderNotifications(filter) {
+        function renderNotifications() {
             const container = document.getElementById('notificationsList');
-            
-            let filtered = notifications;
-            if (filter !== 'all') {
-                filtered = notifications.filter(n => n.type === filter);
-            }
-            
-            if (filtered.length === 0) {
-                container.innerHTML = `
-                    <div class="stat-card" style="text-align: center; padding: 40px;">
-                        <div style="font-size: 48px; margin-bottom: 10px;">🔔</div>
-                        <p style="color: #888;">No notifications</p>
+            document.getElementById('clearNotificationsBtn').style.display = notifications.length > 0 ? '' : 'none';
+            container.innerHTML = notifications.map(n => `
+                <div class="stat-card">
+                    <div class="card-top">
+                        <span class="card-title">${escapeHtml(n.title)}</span>
+                        <span class="muted small" style="white-space: nowrap;">${n.read ? '' : '<strong style="color: var(--porch);">New</strong> '}${getTimeAgo(new Date(n.timestamp))}</span>
                     </div>
-                `;
-                return;
-            }
-            
-            container.innerHTML = filtered.map(n => {
-                const timeAgo = getTimeAgo(new Date(n.timestamp));
-                const unreadStyle = !n.read ? 'border-left: 4px solid #ff4444;' : '';
-                const icon = n.type === 'alert' ? '🚨' : '✅';
-                
-                return `
-                    <div class="stat-card" style="margin-bottom: 10px; text-align: left; ${unreadStyle}">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                            <span style="font-weight: 600;">${icon} ${escapeHtml(n.title)}</span>
-                            <span style="color: #888; font-size: 12px;">${timeAgo}</span>
-                        </div>
-                        <p style="color: #ccc; font-size: 14px;">${escapeHtml(n.message)}</p>
-                        ${n.type === 'alert' && n.data?.alertId ? `
-                            <button class="btn btn-primary" style="margin-top: 10px; font-size: 14px; padding: 10px;" 
-                                onclick="viewAlert('${n.data.alertId}')">
-                                View Alert
-                            </button>
-                        ` : ''}
-                    </div>
-                `;
-            }).join('');
+                    <p>${escapeHtml(n.message)}</p>
+                    ${n.type === 'alert' && n.data?.alertId ? `
+                        <button class="btn btn-primary" style="margin-top: 10px;" onclick="viewAlert('${n.data.alertId}')">View alert</button>
+                    ` : ''}
+                </div>
+            `).join('') || describeEmpty('Nothing new', 'SOS alerts near you, and answers to your own, are kept here.');
             
             // Mark all as read
             notifications.forEach(n => n.read = true);
             localStorage.setItem('rubisos_notifications', JSON.stringify(notifications));
         }
 
-        function filterNotifications(type) {
-            renderNotifications(type);
-        }
-
         function clearAllNotifications() {
             notifications = [];
             localStorage.removeItem('rubisos_notifications');
-            renderNotifications('all');
+            renderNotifications();
             showToast('All notifications cleared', 'success');
         }
 
@@ -2962,6 +2342,13 @@
                 badge.textContent = current + 1;
                 badge.style.display = 'inline-block';
             }
+            updateMenuDot();
+        }
+
+        function updateMenuDot() {
+            const hasNews = [...document.querySelectorAll('.menu-item .badge')].some(badge => badge.style.display !== 'none');
+            document.getElementById('menuDot').style.display = hasNews ? 'block' : 'none';
+            document.getElementById('menuBtn').setAttribute('aria-label', hasNews ? 'Menu, with news' : 'Menu');
         }
 
         function clearBadge(badgeId) {
@@ -2970,7 +2357,12 @@
                 badge.textContent = '0';
                 badge.style.display = 'none';
             }
+            updateMenuDot();
         }
+
+        // A page with nothing on it says what will come there
+        const describeEmpty = (title, text) => `<p class="empty"><strong>${title}</strong>${text}</p>`;
+        const formatTime = time => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
         function getTimeAgo(date) {
             const seconds = Math.floor((new Date() - date) / 1000);
@@ -2982,9 +2374,24 @@
             return Math.floor(hours / 24) + 'd ago';
         }
 
+        // While a window is open, a keyboard or screen reader cannot reach what is behind it
+        function openModal(modalId) {
+            const modal = document.getElementById(modalId);
+            if (modal.classList.contains('active')) return;
+            modal.classList.add('active');
+            shieldScreens();
+            modal.focus({ preventScroll: true });
+        }
+
         function closeModal(modalId) {
             if (modalId === 'incomingAlertModal') stopAlarm();
             document.getElementById(modalId).classList.remove('active');
+            shieldScreens();
+        }
+
+        function shieldScreens() {
+            const isOpen = Boolean(document.querySelector('.alert-modal.active'));
+            ['screens', 'menuBtn'].forEach(id => { document.getElementById(id).inert = isOpen; });
         }
 
         let toastTimer = null;
@@ -3004,7 +2411,8 @@
             setCallButtons();
             if (currentUser) {
                 showPause();
-                document.getElementById('userNameDisplay').textContent = `Welcome, ${currentUser.name}`;
+                document.getElementById('userNameDisplay').textContent = `Hello, ${currentUser.name}`;
+                document.getElementById('menuUserName').textContent = currentUser.name;
             }
         }
 
@@ -3031,7 +2439,7 @@
                     (error) => {
                         console.error('Location error:', error);
                         isLocationBlocked = error.code === error.PERMISSION_DENIED;
-                        if (!isQuiet) showToast('Please enable location services', 'error');
+                        if (!isQuiet) showToast('Turn on location, so that helpers can find you', 'error');
                         resolve(null);
                     },
                     { enableHighAccuracy: true, timeout: 10000 }

@@ -5,6 +5,7 @@
 // number that is logging in: whoever tricks another person into sending a message gains nothing by it.
 const crypto = require('crypto');
 const axios = require('axios');
+const log = require('./log');
 const express = require('express');
 const APP_NAME = require('../../client/app-name');
 const { isValidPhone } = require('./auth');
@@ -34,9 +35,9 @@ function createWhatsApp(env = process.env) {
     const isReady = missing.length === 0 && isValidPhone(ourNumber);
 
     if (missing.length > 0 && missing.length < SETTINGS.length) {
-        console.error(`WhatsApp login is off. Missing settings: ${missing.join(', ')} (see DEPLOY.md)`);
+        log.error(`WhatsApp login is off. Missing settings: ${missing.join(', ')} (see DEPLOY.md)`);
     } else if (missing.length === 0 && !isReady) {
-        console.error('WhatsApp login is off: WHATSAPP_NUMBER must be a number with its country code');
+        log.error('WhatsApp login is off: WHATSAPP_NUMBER must be a number with its country code');
     }
 
     // What the login screen needs to open WhatsApp with the message ready to send
@@ -79,7 +80,7 @@ function createWhatsApp(env = process.env) {
                     if (reference) onRequest({ reference, from: message.from });
                 });
             } catch (error) {
-                console.error('Could not read a WhatsApp message:', error.message);
+                log.error('Could not read a WhatsApp message', error);
             }
         });
         return router;
