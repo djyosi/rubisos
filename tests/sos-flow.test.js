@@ -238,11 +238,12 @@ test('responding to an alert that was already cancelled is refused', async () =>
     await helper.evaluate(() => navigateTo('live-alerts'));
     await helper.evaluate(() => closeModal('incomingAlertModal'));
     await helper.locator('#liveAlertsList .stat-card', { hasText: 'Mia' }).click();
+    const alertId = await helper.evaluate(() => incomingAlertData.alertId);
     await sender.click('#cancelAlertBtn');
     await toast(sender, 'Alert cancelled');
     await toast(helper, 'This alert is over');
     await helper.locator('#incomingAlertModal.active').waitFor({ state: 'detached' });
-    await helper.evaluate(() => respondToAlert(incomingAlertData.alertId)); // tapped just before the news arrived
+    await helper.evaluate(id => respondToAlert(id), alertId); // tapped just before the news arrived
     await toast(helper, 'no longer active');
     assert.equal(await helper.locator('#navigationModal.active').count(), 0);
 });

@@ -51,10 +51,12 @@ function forgetIncident(alertId) {
     clearBadge('liveAlertBadge'); // it said that something is going on
     renderLiveAlerts();
     const isOpen = document.getElementById('incomingAlertModal').classList.contains('active');
-    if (isOpen && incomingAlertData?.alertId === alertId) {
+    if (incomingAlertData?.alertId !== alertId) return;
+    if (isOpen) {
         closeModal('incomingAlertModal');
         if (incomingAlertData.isReview) showToast('This alert is over', '', 5000);
     }
+    incomingAlertData = null;
 }
 
 const MY_ANSWERS = { arrived: 'You have arrived', attending: 'You are attending', decline: 'You declined' };

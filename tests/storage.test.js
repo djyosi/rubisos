@@ -33,6 +33,11 @@ after(async () => {
 });
 beforeEach(async () => { server = server || await startServer(env); });
 
+async function until(check) {
+    for (let i = 0; i < 100 && !check(); i++) await new Promise(r => setTimeout(r, 100));
+    assert.ok(check(), `Never happened: ${check}`);
+}
+
 async function restart() {
     await server.stopAndWait();
     server = await startServer(env);
@@ -98,6 +103,27 @@ test('text the database cannot hold does not stop anything from being saved', as
     assert.doesNotMatch(server.log(), /Could not save/);
     const { rows } = await database.query("SELECT data->>'name' AS name FROM rubisos_records WHERE id = '+447700100030'");
     assert.match(rows[0].name, /^Odd name/);
+});
+
+test('while the database does not answer the app goes on, and everything is saved once it is back', async () => {
+    const kept = await server.signUp('+447700100033', 'Kept');
+    const leaving = await server.signUp('+447700100034', 'Leaving');
+    await new Promise(r => setTimeout(r, 1500));
+    await database.exec('ALTER TABLE rubisos_records RENAME TO unreachable');
+    try {
+        const during = await server.signUp('+447700100035', 'During');
+        assert.equal((await server.request('GET', '/api/alerts/all-active', { token: during })).status, 200);
+        assert.equal((await server.request('DELETE', '/api/users/me', { token: leaving })).data.success, true);
+        await until(() => /Could not save, trying again/.test(server.log()));
+    } finally {
+        await database.exec('ALTER TABLE unreachable RENAME TO rubisos_records');
+    }
+    await until(() => /Saving works again/.test(server.log()));
+    await restart();
+    const { rows } = await database.query("SELECT id FROM rubisos_records WHERE kind = 'users' AND id LIKE '+44770010003_' ORDER BY id");
+    const ids = rows.map(row => row.id);
+    assert.deepEqual(['+447700100033', '+447700100034', '+447700100035'].map(id => ids.includes(id)), [true, false, true]);
+    assert.equal((await server.request('GET', '/api/alerts/all-active', { token: kept })).status, 200);
 });
 
 test('logging out is remembered too', async () => {

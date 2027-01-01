@@ -213,9 +213,9 @@ function lookUpAddress(alert) {
         alert.streetAddress = found;
         notifyHelpers(alert, 'alert-address', { alertId: alert.alertId, address: found });
         if (!needsHelpers(alert)) return;
-        // Their phones rang a moment ago: this only completes the message
+        // Their phones rang a moment ago, or will once they have a connection: this only completes the message
         findUndecided(alert).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
-            title: '🆘 SOS alert', body: describeNeed(alert), alertId: alert.alertId, isSilent: true
+            title: '🆘 SOS alert', body: describeNeed(alert), alertId: alert.alertId, isSilent: true, isUpdate: true
         }));
     });
 }

@@ -57,8 +57,8 @@ function post(address, headers, payload) {
     });
 }
 
-// message: { title, body, alertId, isSilent }. Rejects when it was not accepted, with isGone when the app was removed.
-async function send(token, { title, body, alertId, isSilent = false }) {
+// message: { title, body, alertId, isSilent, isUpdate }. Rejects when it was not accepted, with isGone when the app was removed.
+async function send(token, { title, body, alertId, isSilent = false, isUpdate = false }) {
     const config = readConfig();
     if (!config) throw new Error('Push messages to the iPhone app are not set up');
     const payload = JSON.stringify({
@@ -72,7 +72,8 @@ async function send(token, { title, body, alertId, isSilent = false }) {
         'apns-topic': config.appId,
         'apns-push-type': 'alert',
         'apns-priority': '10',
-        'apns-expiration': String(Math.floor(Date.now() / 1000) + 60 * 60),
+        // 0: an update is not kept for a phone that is off, as it would take the place of the SOS and its sound
+        'apns-expiration': isUpdate ? '0' : String(Math.floor(Date.now() / 1000) + 60 * 60),
         ...(alertId && { 'apns-collapse-id': alertId }) // a later message about the same alert replaces this one
     };
     let answer;
