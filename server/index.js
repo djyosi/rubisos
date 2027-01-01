@@ -10,7 +10,8 @@ const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
 const APP_NAME = require('../client/app-name');
-const { serveNamed } = require('./services/pages');
+const { serveNamed, protectPages } = require('./services/pages');
+const { deleteAccount, findReasonToStay } = require('./services/delete-account');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const applePush = require('./services/apple-push');
@@ -42,6 +43,7 @@ const io = new Server(server, {
 app.set('trust proxy', 1); // the hosting provider's proxy adds the caller's address
 
 // Middleware
+app.use(protectPages);
 app.use(cors());
 const SLOW_MS = 2000;
 app.use('/api', (req, res, next) => {
@@ -70,10 +72,11 @@ const activeSockets = new Map();
 const sessions = new Map();
 
 // For the log: the account, or for a phone without one a name that only lasts until the server restarts
+// Seven characters: six digits would be hidden as if they were a login code.
 const WHO_KEY = crypto.randomBytes(16);
 function describeWho(phone) {
     const user = inMemoryUsers.get(phone);
-    return user ? describeId(user.id) : `new-${crypto.createHmac('sha256', WHO_KEY).update(String(phone)).digest('hex').slice(0, 6)}`;
+    return user ? describeId(user.id) : `new-${crypto.createHmac('sha256', WHO_KEY).update(String(phone)).digest('hex').slice(0, 7)}`;
 }
 
 const settings = new Map(); // 'pushKeys' -> the key pair for push messages
@@ -111,7 +114,7 @@ const APP_VERSION = process.env.APP_VERSION || readVersion();
 function readVersion() {
     const folder = path.join(__dirname, '../client');
     const hash = crypto.createHash('sha256');
-    fs.readdirSync(folder).filter(name => /\.(html|js)$/.test(name)).sort()
+    fs.readdirSync(folder).filter(name => /\.(html|js|css)$/.test(name)).sort()
         .forEach(name => hash.update(fs.readFileSync(path.join(folder, name))));
     return hash.digest('hex').slice(0, 12);
 }
@@ -268,17 +271,16 @@ function record(alert, type, details = {}, person = undefined) {
     });
 }
 
-// Why an SOS may not reach this person now, or null. Says nothing about how far they are, or whether they sleep.
-function whyNotAsk(alert, user) {
-    if (user.phone === alert.senderPhone) return 'sender';
-    if (alert.recipients.some(r => r.phone === user.phone)) return 'askedBefore';
+// Why an SOS cannot go to this person now, or null. Says nothing about how far they are, or whether they sleep.
+function findProblem(alert, user) {
+    if (user.phone === alert.senderPhone || alert.recipients.some(r => r.phone === user.phone)) return 'asked';
     if (!user.isOnline && !push.canPush(user)) return 'offline';
     if (!isAvailable(user)) return isPaused(user) ? 'paused' : 'switchedOff';
     if (alert.testers && !alert.testers.includes(user.phone)) return 'notTester';
     if (user.alertTypes && !user.alertTypes.includes(alert.type)) return 'otherTypes';
     return null;
 }
-const canAsk = (alert, user) => whyNotAsk(alert, user) === null;
+const canAsk = (alert, user) => findProblem(alert, user) === null;
 
 function askHelper(alert, user, { isQuiet = false, isWoken = false } = {}) {
     const { km, distance } = GeoService.describeTrip(user.currentLocation, alert.location);
@@ -301,7 +303,7 @@ function askHelper(alert, user, { isQuiet = false, isWoken = false } = {}) {
     alert.totalNotified = alert.recipients.length;
     log.info('🙋 helper asked', {
         sos: describeId(alert.alertId), user: describeId(user.id), appOpen: Boolean(user.socketId),
-        devices: push.canPush(user) ? user.pushDevices.length : 0, isQuiet: isQuiet || undefined, isWoken: isWoken || undefined
+        devices: push.canPush(user) ? user.pushDevices.length : 0, woken: isWoken || undefined, quiet: isQuiet || undefined
     });
 }
 
@@ -311,18 +313,21 @@ function alertHelpers(alert, wantedKm, { isQuiet = false } = {}) {
     const radiusKm = Math.max(wantedKm, alert.radiusKm || 0);
     alert.radiusKm = radiusKm;
     const before = alert.recipients.length;
+    const sos = describeId(alert.alertId);
     const skipped = {}; // why others were not asked -> how many
     const skip = (why) => { skipped[why] = (skipped[why] || 0) + 1; };
 
     inMemoryUsers.forEach(user => {
-        const reason = whyNotAsk(alert, user) || (isAsleep(user) ? 'asleep' : null);
-        if (reason) return skip(reason);
+        const problem = findProblem(alert, user);
+        if (problem === 'asked') return;
+        if (problem) return skip(problem);
+        if (isAsleep(user)) return skip('asleep');
         // Helpers whose location is unknown may be close, so they are included in the wider group
         const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
         if (km === null ? radiusKm < WIDE_KM : km > radiusKm) return skip(km === null ? 'noLocation' : 'tooFar');
         askHelper(alert, user, { isQuiet });
     });
-    log.info('🚨 SOS search for helpers', { sos: describeId(alert.alertId), radiusKm, asked: alert.recipients.length - before, ...skipped });
+    log.info('🚨 SOS search for helpers', { sos, radiusKm, asked: alert.recipients.length - before, ...skipped });
     return alert.recipients.length - before;
 }
 
@@ -444,8 +449,12 @@ function countNearby(user) {
 // The numbers on the home screen
 function describeStats(user) {
     const alerts = Array.from(inMemoryAlerts.values());
+    const nearby = findNearby(user);
     return {
         ...countNearby(user),
+        // How far, for the picture around the SOS button, but not who or where
+        nearbyKm: nearby.map(other => GeoService.describeTrip(other.currentLocation, user.currentLocation).km)
+            .sort((a, b) => a - b).slice(0, 30).map(km => Number(km.toFixed(1))),
         activeAlerts: alerts.filter(a => a.status === 'active' && canSeeAlert(a, user)).length,
         helped: alerts.filter(a => a.responders.some(r => r.phone === user.phone && r.status === 'arrived')).length
     };
@@ -497,7 +506,7 @@ function askEveryone(alert, radiusKm = WIDE_KM, { isQuiet = false } = {}) {
         push.pushTo(helper, { title: '🆘 Help is still needed', body: describeNeed(alert), alertId: alert.alertId, isSilent });
     });
     alert.toldEnough = false;
-    log.info('🚨 SOS asked again', { sos: describeId(alert.alertId), count: undecided.length, isQuiet: isQuiet || undefined });
+    log.info('🚨 SOS asked again', { sos: describeId(alert.alertId), count: undecided.length });
     const added = alertHelpers(alert, radiusKm, { isQuiet });
     if (isQuiet) return undecided.length + added;
     const isAnyoneAwake = added > 0 || undecided.some(helper => !isAsleep(helper));
@@ -963,6 +972,17 @@ app.post('/api/auth/logout', auth.requireAuth, (req, res) => {
     res.json({ success: true });
 });
 
+// For a lost or sold phone: everywhere except here
+app.post('/api/auth/logout-others', auth.requireAuth, (req, res) => {
+    const ended = auth.endOtherSessions(req.session);
+    ended.forEach(id => {
+        push.removeSession(inMemoryUsers.get(req.session.phone), id);
+        io.in(`session:${id}`).disconnectSockets(true);
+    });
+    log.info('🔐 logged out the other phones', { user: describeWho(req.session.phone), count: ended.length });
+    res.json({ success: true, count: ended.length });
+});
+
 // What the apps report about themselves, also before the login
 const clientLog = createClientLog();
 app.post('/api/client-log', (req, res) => {
@@ -1055,6 +1075,19 @@ app.post('/api/users/journey-location', (req, res) => {
         shareProgress(user);
     }
     res.json({ success: true, isComing: isComing() });
+});
+
+// Forget this person
+app.delete('/api/users/me', (req, res) => {
+    const user = inMemoryUsers.get(req.session.phone);
+    const problem = user ? findReasonToStay(user, inMemoryAlerts) : 'This account does not exist';
+    if (problem) return res.status(409).json({ success: false, error: problem });
+    log.info('👋 account deleted', { user: describeWho(user.phone) });
+    deleteAccount(user, { users: inMemoryUsers, alerts: inMemoryAlerts, settings, centerLog });
+    [...auth.endOtherSessions(req.session), req.session.id].forEach(id => io.in(`session:${id}`).disconnectSockets(true));
+    auth.endSession(req.session);
+    forgetLogin(req, res);
+    res.json({ success: true });
 });
 
 // Active alerts this user may see

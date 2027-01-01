@@ -9,8 +9,9 @@
     <link rel="stylesheet" href="/center/center.css">
 </head>
 <body>
+    <main>
     <form id="loginForm" hidden>
-        <h1>🆘 Emergency Center</h1>
+        <h1>Emergency Center</h1>
         <p>For approved operators only. Every login is recorded.</p>
         <label for="phone">Phone number</label>
         <div class="row">
@@ -32,7 +33,7 @@
         <p id="problem" role="alert" hidden></p>
         <div id="testBanner" hidden><span id="testText"></span> <button id="testOff">Turn it off</button></div>
         <header>
-            <h1>🆘 Emergency Center</h1>
+            <h1>Emergency Center</h1>
             <span id="counts"></span>
             <button id="sound" hidden>🔇 Sound is off. Click to turn it on</button>
             <button id="showStatistics">Statistics</button>
@@ -40,7 +41,7 @@
             <button id="showLog">Who looked</button>
             <button id="logout">Log out</button>
         </header>
-        <main id="live">
+        <div id="live">
             <section id="lists">
                 <h2>Active alerts</h2>
                 <div id="alerts"></div>
@@ -93,7 +94,7 @@
                 </div>
                 <div id="history"></div>
             </section>
-        </main>
+        </div>
         <section id="statistics" hidden>
             <div class="bar">
                 <h2>Statistics</h2>
@@ -108,6 +109,8 @@
             <div id="numbers"></div>
         </section>
     </div>
+
+    </main>
 
     <dialog id="test">
         <h2>Test mode</h2>

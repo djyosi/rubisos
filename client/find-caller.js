@@ -40,7 +40,7 @@ function setCallerPosition(caller) {
 function updateFind() {
     const isKnown = Boolean(journey && callerPosition && currentLocation);
     const metres = isKnown ? metresBetween(currentLocation, callerPosition) : Infinity;
-    document.getElementById('findBtn').style.display = metres <= FIND_WITHIN || (isKnown && journey.status === 'arrived') ? 'block' : 'none';
+    document.getElementById('findBtn').style.display = metres <= FIND_WITHIN || (isKnown && journey.status === 'arrived') ? '' : 'none';
     if (!isFinding || !isKnown) return;
 
     const bearing = bearingTo(currentLocation, callerPosition);
@@ -108,7 +108,7 @@ function readCompass(event) {
 
 async function openFind() {
     isFinding = true;
-    document.getElementById('findModal').classList.add('active');
+    openModal('findModal');
     document.getElementById('ringBtn').style.display = journey.canRing ? '' : 'none';
     document.getElementById('findCall').style.gridColumn = journey.canRing ? '' : 'span 2';
     document.getElementById('findCall').href = `tel:${journey.senderPhone}`;
@@ -140,7 +140,7 @@ function closeFind() {
     isFinding = false;
     heading = null;
     ['deviceorientation', 'deviceorientationabsolute'].forEach(type => window.removeEventListener(type, readCompass));
-    document.getElementById('findModal').classList.remove('active');
+    closeModal('findModal');
     findMap?.remove(); // the next time may be about someone else
     findMap = null;
     findMarks = null;

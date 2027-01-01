@@ -58,6 +58,7 @@ test('private things in an error message are hidden, and ids are not', () => {
     assert.match(line, /^ERROR Broken user=12345678 error=".*FAKE line" at="/);
     assert.equal(log.describeId('user_c47fe262-0133-464d-98b4-438b5a795154'), 'c47fe262');
     assert.equal(log.describeId('+447700900123'), '?');
+    assert.deepEqual(capture(() => log.info('Hello', { user: 'new-1234567' })), ['Hello user=new-1234567']);
 });
 
 test('searching for an SOS gives its whole story, without anything private', async t => {
@@ -88,7 +89,7 @@ test('a login that is refused says why', async () => {
     const code = await server.codeFor(phone);
     await server.request('POST', '/api/auth/verify', { body: { phone, code: code === '111111' ? '222222' : '111111' } });
     const refused = await until(() => lines().find(line => /login refused .*wrong, try 1 of 5/.test(line)));
-    const [, who] = refused.match(/user=(new-\w+)/);
+    const [, who] = refused.match(/user=(new-[0-9a-f]{7}) /);
     has(lines(), new RegExp(`login requested user=${who} way=sms`));
 });
 

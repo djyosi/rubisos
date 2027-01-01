@@ -38,9 +38,17 @@ function createSessions(store, { lifetime, renews = false, now = Date.now }) {
     }
 
     const end = (session) => store.delete(session.id);
+
+    // Ends every other login of the same phone. Returns their ids.
+    function endOthers({ id: current, phone }) {
+        const others = Array.from(store.values()).filter(s => s.phone === phone && s.id !== current).map(s => s.id);
+        others.forEach(id => store.delete(id));
+        return others;
+    }
+
     const removeExpired = () => store.forEach((session, id) => { if (session.expiresAt < now()) store.delete(id); });
 
-    return { start, get, end, removeExpired };
+    return { start, get, end, endOthers, removeExpired };
 }
 
 // The phone may clear what the app itself has stored (Safari does after a week without a visit), but not this
@@ -166,7 +174,7 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         next();
     }
 
-    return { requestCode, expectMessage, findWaiting, answerMessage, checkCode, explainRefusal, verifyCode, getSession: logins.get, endSession: logins.end, requireAuth, requireOwnPhone };
+    return { requestCode, expectMessage, findWaiting, answerMessage, checkCode, explainRefusal, verifyCode, getSession: logins.get, endSession: logins.end, endOtherSessions: logins.endOthers, requireAuth, requireOwnPhone };
 }
 
 module.exports = { createAuth, createSessions, readToken, isValidPhone, saveLogin, forgetLogin, readSavedLogin };

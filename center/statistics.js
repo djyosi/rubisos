@@ -54,7 +54,7 @@ function makeAreas(areas) {
     if (areas.length === 0) return make('p', 'muted', 'No alerts in this period');
     const table = make('table');
     const head = make('tr');
-    ['Area, about 2 km wide', 'Alerts', 'Helpers within 3 km', ''].forEach(text => head.append(make('th', '', text)));
+    ['Area, about 2 km wide', 'Alerts', 'Helpers within 3 km', 'Map'].forEach(text => head.append(make('th', '', text)));
     table.append(head);
     areas.forEach(area => {
         const row = make('tr');
