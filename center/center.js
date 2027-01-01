@@ -77,7 +77,8 @@ async function call(method, route, body) {
             body: body && JSON.stringify(body)
         });
         return await response.json();
-    } catch {
+    } catch (error) {
+        logProblem('no answer', { request: `${method} ${route.split('?')[0]}`, error: error.message });
         return { success: false, error: 'No connection. Please try again.' };
     }
 }
@@ -430,6 +431,7 @@ async function act(action, data, describe) {
     try {
         answer = await socket.timeout(8000).emitWithAck(action, { alertId, ...data });
     } catch {
+        logProblem('no answer', { request: action, sos: shortId(alertId), connected: socket?.connected });
         answer = { success: false, error: 'No confirmation from the server. Check below whether it worked before you try again.' };
     }
     fields.forEach(button => { button.disabled = false; });
@@ -490,9 +492,14 @@ function openDesk() {
 
     socket = io('/center', { auth: { token: sessionStorage.getItem(TOKEN) }, forceNew: true, reconnectionDelayMax: 3000 });
     socket.on('connect', () => { if (openId) socket.emit('open-alert', { alertId: openId }); });
-    socket.on('connect_error', error => (error.message === 'unauthorized' ? showLogin() : showProblem(true)));
+    socket.on('connect_error', error => {
+        logProblem('cannot connect', { error: error.message });
+        if (error.message === 'unauthorized') showLogin();
+        else showProblem(true);
+    });
     socket.on('disconnect', reason => {
         if (!socket) return; // logged out here
+        logEvent('connection lost', { why: reason });
         showProblem(true);
         if (reason === 'io server disconnect') socket.connect(); // tells whether the login ran out
     });

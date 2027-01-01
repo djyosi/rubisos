@@ -6,6 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#1a1a1a">
     <title>{{APP_NAME}} - Emergency Response</title>
+    <script src="/log.js"></script>
     <script src="/socket.io/socket.io.min.js"></script>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/icons/icon-180.png">
@@ -1282,6 +1283,7 @@
 
             // An SOS that is not sent yet
             document.getElementById('pendingCancel').addEventListener('click', () => {
+                logEvent('SOS called off before it was sent', { tries: failedTries });
                 setPendingSOS(null);
                 showToast('Your SOS was called off', 'success');
             });
@@ -1317,11 +1319,16 @@
             socket = io(API_URL, { auth: { token: localStorage.getItem('rubisos_token') } });
 
             socket.on('connect_error', (error) => {
+                logProblem('cannot connect', { error: error.message });
                 if (error.message === 'unauthorized') endExpiredSession();
             });
 
             socket.on('connect', () => {
-                if (connectionWasLost) showToast('Connected again', 'success');
+                if (connectionWasLost) {
+                    logEvent('connected again');
+                    sendLog();
+                    showToast('Connected again', 'success');
+                }
                 connectionWasLost = false;
                 document.getElementById('connectionBar').classList.add('connected');
                 document.getElementById('connectionText').textContent = 'Connected';
@@ -1335,7 +1342,10 @@
             socket.on('disconnect', (reason) => {
                 // Not when we reconnect on purpose, after the app was in the background
                 connectionWasLost = reason !== 'io client disconnect';
-                if (connectionWasLost) showToast('Connection lost. Trying again...', 'error');
+                if (connectionWasLost) {
+                    logEvent('connection lost', { why: reason });
+                    showToast('Connection lost. Trying again...', 'error');
+                }
                 document.getElementById('connectionBar').classList.remove('connected');
             });
 
@@ -1587,6 +1597,7 @@
         let hiddenAt = 0;
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) lastUsedAt = Date.now();
+            if (pendingSOS || currentAlertId || journey) logEvent(document.hidden ? 'left the app during an SOS' : 'back in the app during an SOS');
             if (document.hidden) {
                 hiddenAt = Date.now();
                 if (pendingSOS) sendWithoutWaiting(); // they may be locking the phone, or calling 999
@@ -1601,6 +1612,7 @@
             try {
                 return await socket.timeout(REPLY_TIMEOUT).emitWithAck(event, data);
             } catch (error) {
+                logProblem('no answer', { request: event, sos: shortId(data?.alertId), connected: socket.connected, online: navigator.onLine });
                 return null;
             }
         }
@@ -1873,6 +1885,7 @@
 
         // The type is chosen: the SOS goes out by itself, after a moment to call it off
         function startSOS(type) {
+            logEvent('SOS chosen', { connected: Boolean(socket?.connected), located: Boolean(currentLocation) });
             setPendingSOS({
                 requestId: newId(), // the same for every try, so that it never becomes two alerts
                 type,
@@ -1972,6 +1985,7 @@
             const sos = pendingSOS;
             if (isTooOld(sos)) {
                 const time = new Date(sos.lastTriedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                logProblem('SOS was never sent', { minutes: Math.round((Date.now() - sos.lastTriedAt) / 60000) });
                 showPendingSOS('🔴 YOUR SOS WAS NEVER SENT', `It is from ${time}. Do you still need help?`, true);
                 return;
             }
@@ -2007,6 +2021,7 @@
                 trySOS(); // called off meanwhile, and perhaps another one was made
             } else if (problem) {
                 failedTries += 1;
+                logProblem('SOS not sent yet', { error: problem, tries: failedTries });
                 showNotSent(problem);
                 sosTimer = setTimeout(trySOS, RETRY_SOS_AFTER);
             }
@@ -2055,6 +2070,7 @@
                 return null;
             }
 
+            logEvent('SOS sent', { sos: shortId(result.alertId), tries: failedTries + 1, active: result.isActive });
             setPendingSOS(null);
             if (!result.isActive) return null; // it arrived earlier, and has ended since
             showActiveAlert(result.alert);
@@ -2214,10 +2230,16 @@
 
         // We no longer need help: reason is 'safe' or 'false-alarm'
         async function finishAlert(reason, thanks) {
-            if (!currentAlertId) return;
+            if (!currentAlertId) {
+                logProblem('tapped the end of an SOS, but there is none');
+                return;
+            }
 
+            const sos = shortId(currentAlertId);
+            logEvent('tapped the end of the SOS', { sos, reason, connected: socket.connected });
             const result = await request('cancel-alert', { alertId: currentAlertId, reason });
             if (!result || !result.success) {
+                logProblem('SOS did not end', { sos, error: result ? result.error : 'no answer' });
                 showToast('Could not cancel: your alert is still active. Please try again.', 'error');
                 return;
             }
@@ -2646,6 +2668,7 @@
 
         // Forgets everything about this user, so the next person on this device sees none of it
         function endLocalSession(message) {
+            closeLog(); // while it is still clear whose it is
             ['user', 'token', 'notifications', 'responses'].forEach(key => localStorage.removeItem(`rubisos_${key}`));
             if (socket) socket.disconnect();
             currentUser = null;
@@ -2674,6 +2697,7 @@
         // The server no longer knows this login. Reloading also picks up a new version of the app.
         function endExpiredSession() {
             const lostSOS = Boolean(pendingSOS);
+            logProblem('login ended by the server', { unsentSOS: lostSOS });
             endLocalSession('');
             sessionStorage.setItem('rubisos_expired', lostSOS ? 'sos' : '1');
             location.reload();
