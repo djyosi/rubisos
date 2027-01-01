@@ -151,7 +151,7 @@ test(`a crowd that does everything at once (seed ${SEED})`, { timeout: 90000 }, 
     // Several people at a time, but each does one thing after another
     let left = STEPS;
     await Promise.all(people.map(async person => {
-        while (left-- > 0) {
+        while (left-- > 0 || alerts.size <= 5) { // some seeds cancel so rarely that few SOS fit in
             await new Promise(resolve => setTimeout(resolve, random() * 60));
             if (!person.sockets.length) await connect(person);
             await actions[pick(names)](person);
