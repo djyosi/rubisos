@@ -8,3 +8,4 @@ yarn-error.log*
 phone-app/build/
 phone-app/build-phone/
 phone-app/pictures/
+phone-app/build-real-phone/
