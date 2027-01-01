@@ -61,7 +61,7 @@ test(`a crowd that does everything at once (seed ${SEED})`, { timeout: 90000 }, 
             const alert = alerts.get(data.alertId);
             if (person.isPaused) fail(`${person.name} was asked during a pause`);
             if (alert?.declined.has(person)) fail(`${person.name} was asked again after declining`);
-            if ([...alerts.values()].some(a => a.isActive && a.isOld && a.sender === person)) fail(`${person.name} was asked during their own SOS`);
+            if ([...alerts.values()].some(a => a.isActive && a.isOld && !a.isEnding && a.sender === person)) fail(`${person.name} was asked during their own SOS`);
         }
     }
 
@@ -111,7 +111,9 @@ test(`a crowd that does everything at once (seed ${SEED})`, { timeout: 90000 }, 
         async end(person) {
             const [alertId, alert] = pick(active().filter(([, a]) => a.helpers.has(person))) || [];
             if (!alert) return;
+            alert.isEnding = true; // the caller can be asked for others before this answer is back
             if ((await send(person, 'end-alert', { alertId })).success) Object.assign(alert, { isActive: false, isEndedByHelper: true });
+            else alert.isEnding = false;
         },
         async reopen(person) {
             const [alertId, alert] = [...alerts].find(([, a]) => a.sender === person && a.isEndedByHelper) || [];
@@ -119,6 +121,7 @@ test(`a crowd that does everything at once (seed ${SEED})`, { timeout: 90000 }, 
             const answer = await send(person, 'reopen-alert', { alertId });
             if (!answer.success) return fail(`could not reopen: ${answer.error}`);
             Object.assign(alert, { isActive: true, isEndedByHelper: false });
+            setTimeout(() => { alert.isEnding = false; }, 200); // news may cross
         },
         async more(person) {
             const [alertId] = pick(active().filter(([, a]) => a.sender === person)) || [];
@@ -127,6 +130,7 @@ test(`a crowd that does everything at once (seed ${SEED})`, { timeout: 90000 }, 
         async cancel(person) {
             const [alertId, alert] = pick([...alerts].filter(([, a]) => a.sender === person && (a.isActive || a.isEndedByHelper))) || [];
             if (!alert) return;
+            alert.isEnding = true;
             const answer = await send(person, 'cancel-alert', { alertId, reason: pick(['safe', 'false-alarm']) });
             if (!answer.success) return fail(`could not cancel: ${answer.error}`);
             Object.assign(alert, { isActive: false, isEndedByHelper: false });
@@ -151,7 +155,7 @@ test(`a crowd that does everything at once (seed ${SEED})`, { timeout: 90000 }, 
     // Several people at a time, but each does one thing after another
     let left = STEPS;
     await Promise.all(people.map(async person => {
-        while (left-- > 0) {
+        while (left-- > 0 || alerts.size <= 5) { // some seeds cancel so rarely that few SOS fit in
             await new Promise(resolve => setTimeout(resolve, random() * 60));
             if (!person.sockets.length) await connect(person);
             await actions[pick(names)](person);

@@ -44,7 +44,8 @@ function removeSession(user, sessionId) {
     if (user?.pushDevices) user.pushDevices = user.pushDevices.filter(d => d.sessionId !== sessionId);
 }
 
-// message: { title, body, alertId, isSilent }. Never rejects, and never delays the caller.
+// message: { title, body, alertId, isSilent, isUpdate }. Never rejects, and never delays the caller.
+// isUpdate: completes the message before it, and is not worth keeping for a phone that is off.
 function pushTo(user, message) {
     // The symbol in the title tells which message it was, without the names in it
     const about = { user: log.describeId(user?.id), sos: message.alertId && log.describeId(message.alertId), message: message.title.split(' ')[0] };
@@ -58,9 +59,11 @@ function pushTo(user, message) {
         try {
             if (device.appleToken) await applePush.send(device.appleToken, message);
             else await webpush.sendNotification(device.subscription, JSON.stringify(message), {
-                urgency: message.isSilent ? 'normal' : 'high', TTL: 60 * 60, timeout: 10000,
-                // A phone that was off gets only the latest message about an alert, not all of them
-                ...(message.alertId && { topic: message.alertId.replaceAll('-', '') })
+                urgency: message.isSilent ? 'normal' : 'high', timeout: 10000,
+                TTL: message.isUpdate ? 0 : 60 * 60,
+                // A phone that was off gets only the latest message about an alert, not all of them. But never
+                // an update instead of the SOS: that one still has to make a sound.
+                ...(message.alertId && !message.isUpdate && { topic: message.alertId.replaceAll('-', '') })
             });
             log.info('📲 push accepted', { ...about, to, ms: Date.now() - startedAt });
         } catch (error) {

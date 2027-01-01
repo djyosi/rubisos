@@ -751,7 +751,10 @@
                     showAlertOver(data.alertOver);
                     // An alert that arrived while the app was closed
                     // The open request may have been answered by enough others meanwhile
-                    if (incomingAlertData && !incomingAlertData.isReview && incomingAlertData.alertId !== data.pendingAlert?.alertId) closeModal('incomingAlertModal');
+                    if (incomingAlertData && !incomingAlertData.isReview && incomingAlertData.alertId !== data.pendingAlert?.alertId) {
+                        closeModal('incomingAlertModal');
+                        incomingAlertData = null;
+                    }
                     const isOpen = document.getElementById('incomingAlertModal').classList.contains('active') && !incomingAlertData?.isReview;
                     if (data.pendingAlert && !isOpen && !myResponses.has(data.pendingAlert.alertId)) {
                         receiveAlert(data.pendingAlert);
@@ -769,10 +772,12 @@
 
             // Enough people are helping, so we don't have to
             socket.on('alert-enough', ({ alertId, message }) => {
-                if (incomingAlertData?.alertId === alertId && document.getElementById('incomingAlertModal').classList.contains('active')) {
+                if (incomingAlertData?.alertId !== alertId) return;
+                if (document.getElementById('incomingAlertModal').classList.contains('active')) {
                     closeModal('incomingAlertModal');
                     showToast(message, 'success', 6000);
                 }
+                incomingAlertData = null;
             });
 
             // The person who needs help is not where we thought
@@ -934,9 +939,6 @@
             // An alert we did not answer is over
             socket.on('alert-cancelled', ({ alertId }) => {
                 forgetIncident(alertId);
-                if (incomingAlertData && incomingAlertData.alertId === alertId) {
-                    closeModal('incomingAlertModal');
-                }
             });
         }
 
@@ -1055,8 +1057,10 @@
                     ...(token && { Authorization: `Bearer ${token}` })
                 },
                 body: body && JSON.stringify(body)
-            });
-            const data = await response.json();
+            }).catch(() => null);
+            // Without a server there is a page of the hosting provider, or nothing
+            const data = await response?.json().catch(() => null);
+            if (!data) throw new Error('No answer. Check your connection and try again.');
             if (response.status === 401 && token) endExpiredSession();
             return data;
         }
@@ -1627,12 +1631,13 @@
             shareLocationWhileComing();
         }
 
-        // Tells the server we are coming. Resolves with the trip details, or null if it was refused.
+        // Tells the server we are coming. Resolves with the trip details, null if it was refused, or undefined
+        // without an answer.
         async function respondToAlert(alertId) {
             const result = await request('respond-to-alert', { alertId });
             if (!result || !result.success) {
                 showToast(result ? result.error : 'No confirmation from the server. Please try again.', 'error');
-                return null;
+                return result ? null : undefined;
             }
             saveResponse(alertId, 'attending');
             showToast('You are responding to the alert', 'success');
@@ -1645,7 +1650,9 @@
 
             const { alertId } = incomingAlertData;
             closeModal('incomingAlertModal');
-            await respondToAlert(alertId);
+            const isLost = await respondToAlert(alertId) === undefined;
+            // So that they can try again, unless it ended or the answer arrived after all
+            if (isLost && incomingAlertData?.alertId === alertId && respondingAlertId !== alertId) showIncomingAlert(incomingAlertData);
         }
 
         // We no longer need help: reason is 'safe' or 'false-alarm'
@@ -2230,7 +2237,7 @@
                 `).join('') || describeEmpty('No alerts yet', 'The SOS alerts you send, and those you help with, are kept here.');
             } catch (error) {
                 console.error('Failed to load alerts:', error);
-                showToast('Could not load your alerts. Please try again.', 'error');
+                document.getElementById('alertsList').innerHTML = describeEmpty('Could not load', 'Check your connection and open this page again.');
             }
         }
 

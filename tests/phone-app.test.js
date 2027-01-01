@@ -8,13 +8,14 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { io } = require('socket.io-client');
 const APP_NAME = require('../client/app-name');
+const applePush = require('../server/services/apple-push');
 const { startServer, loginThroughUI } = require('./helpers');
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const kmNorth = km => ({ lat: 51.5 + km / 111.2, lng: -0.1 });
 const GONE = 'dead'.repeat(16);
 const received = []; // what "Apple" got
-let apple, server, browser;
+let apple, appleEnv, server, browser;
 let counter = 0;
 const nextPhone = () => `+4477008${String(++counter).padStart(5, '0')}`;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -32,13 +33,13 @@ before(async () => {
         });
     });
     await new Promise(resolve => apple.listen(0, resolve));
-    server = await startServer({
-        ARRIVED_AFTER_SECONDS: 1,
+    appleEnv = {
         APPLE_PUSH_URL: `http://localhost:${apple.address().port}`,
         APPLE_PUSH_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).replace(/\n/g, '\\n'),
         APPLE_PUSH_KEY_ID: 'KEY123',
         APPLE_TEAM_ID: 'TEAM123'
-    });
+    };
+    server = await startServer({ ARRIVED_AFTER_SECONDS: 1, ...appleEnv });
     browser = await chromium.launch();
 });
 after(async () => {
@@ -127,6 +128,22 @@ test('Apple gets a signed message for each alert, and a removed app is forgotten
     for (let i = 0; i < 40 && !received.length; i++) await wait(50);
     await wait(200);
     assert.deepEqual([...new Set(received.map(r => r.token))], [phone]);
+});
+
+test('for an iPhone that is off, Apple keeps the SOS and not what completes it', async () => {
+    Object.assign(process.env, appleEnv);
+    received.length = 0;
+    try {
+        const message = { title: 'SOS', body: 'Ann needs help', alertId: 'a1' };
+        await applePush.send('ab12'.repeat(16), message);
+        await applePush.send('ab12'.repeat(16), { ...message, body: '12 Finchley Road', isSilent: true, isUpdate: true });
+    } finally {
+        Object.keys(appleEnv).forEach(name => { delete process.env[name]; });
+    }
+    const [sos, update] = received;
+    assert.ok(Number(sos.headers['apns-expiration']) > Date.now() / 1000 + 3000);
+    assert.equal(update.headers['apns-expiration'], '0');
+    assert.deepEqual([sos.body.aps.sound, update.body.aps.sound], ['default', undefined]);
 });
 
 // A pretend app around the page, which writes down what the page asks of it

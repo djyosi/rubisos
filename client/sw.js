@@ -3,12 +3,15 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
 self.addEventListener('push', event => {
-    const { title, body, alertId, isSilent = false } = event.data.json();
+    const { title, body, alertId, isSilent = false, isUpdate = false } = event.data.json();
+    // An update comes while the SOS may still be sounding. Android stops that sound when a silent message takes its
+    // place, but not for one that is only changed. iPhones cannot tell the difference, and would sound twice.
+    const onlyChanges = isUpdate && 'renotify' in Notification.prototype;
     const shown = self.registration.showNotification(title, {
         body,
         tag: alertId, // a later message about the same alert replaces this one
-        renotify: true,
-        silent: isSilent, // a noise could give someone away
+        renotify: !onlyChanges,
+        silent: isSilent && !onlyChanges, // a noise could give someone away
         requireInteraction: true,
         icon: '/icons/icon-192.png'
     });

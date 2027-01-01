@@ -6,7 +6,8 @@ Module._load = function (name, ...rest) {
     if (name !== 'web-push') return loaded;
     return {
         ...loaded,
-        sendNotification: async (subscription, payload) => {
+        sendNotification: async (subscription, payload, { urgency, TTL, topic }) => {
+            console.log(`PUSH-OPTIONS ${subscription.endpoint} ${JSON.stringify({ urgency, TTL, topic })}`);
             console.log(`PUSH ${subscription.endpoint} ${payload}`);
             if (subscription.endpoint.endsWith('/gone')) throw Object.assign(new Error('gone'), { statusCode: 410 });
         }
