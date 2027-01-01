@@ -146,6 +146,14 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         return true;
     }
 
+    // For the log, before the try: why this code will be refused. Changes nothing.
+    function explainRefusal(phone, code) {
+        const entry = codes.get(phone);
+        if (!entry) return 'none was sent, or it was used already';
+        if (entry.expiresAt < now()) return 'too late';
+        return entry.code === code ? undefined : `wrong, try ${MAX_GUESSES - entry.guessesLeft + 1} of ${MAX_GUESSES}`;
+    }
+
     // Returns a session token for the phone, or null if the code is wrong or expired
     const verifyCode = (phone, code) => (checkCode(phone, code) ? logins.start(phone) : null);
 
@@ -166,7 +174,7 @@ function createAuth({ sendSMS, now = Date.now, maxCodesPerIp = 20, sessions = ne
         next();
     }
 
-    return { requestCode, expectMessage, findWaiting, answerMessage, checkCode, verifyCode, getSession: logins.get, endSession: logins.end, endOtherSessions: logins.endOthers, requireAuth, requireOwnPhone };
+    return { requestCode, expectMessage, findWaiting, answerMessage, checkCode, explainRefusal, verifyCode, getSession: logins.get, endSession: logins.end, endOtherSessions: logins.endOthers, requireAuth, requireOwnPhone };
 }
 
 module.exports = { createAuth, createSessions, readToken, isValidPhone, saveLogin, forgetLogin, readSavedLogin };

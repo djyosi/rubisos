@@ -1,5 +1,6 @@
 // services/geocoding.js - Turns a position into a street address, using OpenStreetMap
 const axios = require('axios');
+const log = require('./log');
 
 const GEOCODER_URL = process.env.GEOCODER_URL || 'https://nominatim.openstreetmap.org';
 
@@ -17,7 +18,7 @@ async function findAddress({ lat, lng }) {
         const parts = [street, suburb, city || town || village, postcode, country].filter(Boolean);
         return parts.length ? `Near ${[...new Set(parts)].join(', ')}` : null;
     } catch (error) {
-        console.error('Address lookup failed:', error.message);
+        log.error('Address lookup failed', error);
         return null;
     }
 }

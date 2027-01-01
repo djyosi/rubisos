@@ -3,6 +3,7 @@
 // The server works from Maps in memory. Every second, whatever changed in them is saved, and
 // they are filled again when the server starts. Without DATABASE_URL nothing is kept.
 const { Pool } = require('pg');
+const log = require('./log');
 
 const SAVE_EVERY_MS = 1000;
 const CONNECT_ATTEMPTS = 5; // a free database may be asleep
@@ -18,7 +19,7 @@ const revive = (key, value) => (DATES.has(key) && typeof value === 'string' ? ne
 function createStorage(maps, { onLoad = () => {} } = {}) {
     const url = process.env.DATABASE_URL;
     const pool = url && new Pool({ connectionString: url, max: 3, connectionTimeoutMillis: 10000 });
-    pool?.on('error', error => console.error('Database connection lost:', error.message));
+    pool?.on('error', error => log.error('Database connection lost', error));
     const saved = new Map(); // 'kind/id' -> the JSON in the database
     let saving = null;
     let failing = false;
@@ -39,7 +40,7 @@ function createStorage(maps, { onLoad = () => {} } = {}) {
     // Rejects when the data cannot be read: starting without it would let new accounts replace old ones
     async function start() {
         if (!pool) {
-            console.warn('⚠️ No DATABASE_URL: accounts are lost when the server restarts (see DEPLOY.md)');
+            log.warn('No DATABASE_URL: accounts are lost when the server restarts (see DEPLOY.md)');
             return;
         }
         for (let attempt = 1; ; attempt++) {
@@ -50,15 +51,15 @@ function createStorage(maps, { onLoad = () => {} } = {}) {
                 await load();
                 break;
             } catch (error) {
-                console.error(`Database not available (attempt ${attempt}):`, error.message);
+                log.error('Database not available', error, { attempt });
                 if (attempt === CONNECT_ATTEMPTS) throw error;
                 await new Promise(resolve => setTimeout(resolve, RETRY_MS));
             }
         }
-        console.log(`💾 Permanent storage: ${maps.users.size} accounts loaded`);
+        log.info('💾 Permanent storage loaded', { accounts: maps.users.size });
 
         setInterval(save, SAVE_EVERY_MS).unref();
-        const refresh = setInterval(() => load().catch(error => console.error('Refresh failed:', error.message)), REFRESH_MS).unref();
+        const refresh = setInterval(() => load().catch(error => log.error('Refresh from the database failed', error)), REFRESH_MS).unref();
         setTimeout(() => clearInterval(refresh), REFRESH_FOR_MS).unref();
     }
 
@@ -92,10 +93,10 @@ function createStorage(maps, { onLoad = () => {} } = {}) {
     function save() {
         if (!pool) return Promise.resolve();
         saving = saving || saveChanges().then(() => {
-            if (failing) console.log('💾 Saving works again');
+            if (failing) log.info('💾 Saving works again');
             failing = false;
         }, error => {
-            if (!failing) console.error('Could not save, trying again:', error.message);
+            if (!failing) log.error('Could not save, trying again', error);
             failing = true;
         }).finally(() => { saving = null; });
         return saving;

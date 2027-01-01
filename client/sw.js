@@ -4,14 +4,22 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 
 self.addEventListener('push', event => {
     const { title, body, alertId, isSilent = false } = event.data.json();
-    event.waitUntil(self.registration.showNotification(title, {
+    const shown = self.registration.showNotification(title, {
         body,
         tag: alertId, // a later message about the same alert replaces this one
         renotify: true,
         silent: isSilent, // a noise could give someone away
         requireInteraction: true,
         icon: '/icons/icon-192.png'
-    }));
+    });
+    // For finding out why someone did not hear about an SOS. See docs/LOGS.md
+    const report = (level, name, error) => fetch('/api/client-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ app: 'worker', entries: [{ level, event: name, fields: { ...(alertId && { sos: alertId.slice(0, 8) }), ...(error && { error }) } }] })
+    }).catch(() => {});
+    event.waitUntil(shown);
+    event.waitUntil(shown.then(() => report('info', 'push shown'), error => report('warn', 'push not shown', error.message)));
 });
 
 self.addEventListener('notificationclick', event => {
