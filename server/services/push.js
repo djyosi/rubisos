@@ -43,14 +43,16 @@ function removeSession(user, sessionId) {
     if (user?.pushDevices) user.pushDevices = user.pushDevices.filter(d => d.sessionId !== sessionId);
 }
 
-// message: { title, body, alertId }. Never rejects, and never delays the caller.
+// message: { title, body, alertId, isSilent }. Never rejects, and never delays the caller.
 function pushTo(user, message) {
     if (!canPush(user)) return;
     user.pushDevices.forEach(async (device) => {
         try {
             if (device.appleToken) await applePush.send(device.appleToken, message);
             else await webpush.sendNotification(device.subscription, JSON.stringify(message), {
-                urgency: 'high', TTL: 60 * 60, timeout: 10000
+                urgency: message.isSilent ? 'normal' : 'high', TTL: 60 * 60, timeout: 10000,
+                // A phone that was off gets only the latest message about an alert, not all of them
+                ...(message.alertId && { topic: message.alertId.replaceAll('-', '') })
             });
         } catch (error) {
             console.error('Push failed:', error.statusCode || '', error.message);

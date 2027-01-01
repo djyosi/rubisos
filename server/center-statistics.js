@@ -1,6 +1,7 @@
 // center-statistics.js - What the emergency center can learn from past alerts
 const ALERT_TYPES = require('../client/alert-types');
 const GeoService = require('./services/geolocation');
+const { isTimeZone } = require('./services/sleep');
 
 const DAY = 24 * 60 * 60 * 1000;
 const PERIODS = [7, 30, 365]; // days
@@ -9,10 +10,6 @@ const HELPERS_WITHIN_KM = 3; // as far as an SOS goes by itself
 const FEW_HELPERS = 3; // fewer than an alert asks for
 const LOCATIONS_COUNT_FOR = 30 * DAY;
 const MAX_AREAS = 15;
-
-const isTimeZone = (zone) => {
-    try { return Boolean(new Intl.DateTimeFormat('en', { timeZone: zone })); } catch { return false; }
-};
 
 const isFalseAlarm = ({ status, end }) => (
     status !== 'active' && (end ? end.reason === 'false-alarm' || end.why === 'false-alarm' : status === 'cancelled')

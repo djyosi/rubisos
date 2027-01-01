@@ -765,6 +765,11 @@
             </div>
         </div>
 
+        <!-- Low, so that the SOS button stays where it is -->
+        <div id="noAlertsCard" class="stat-card" style="display: none; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 20px; text-align: left;">
+            <p id="noAlertsText" style="flex: 1; font-size: 14px;"></p>
+            <button class="btn btn-secondary" id="noAlertsEnd" style="width: auto; margin: 0; padding: 10px 16px; font-size: 14px;">Turn on</button>
+        </div>
         <div id="toldCard" class="stat-card" style="display: none; margin-bottom: 20px; text-align: left;">
             <p id="toldTitle" style="font-weight: 600; margin-bottom: 10px;"></p>
             <div id="toldList"></div>
@@ -988,6 +993,7 @@
         <div class="stat-card" style="margin-bottom: 20px;">
             <div class="stat-value" id="nearbyOnline">0</div>
             <div class="stat-label">Would get your SOS, within 3 km</div>
+            <p id="nearbyAsleep" style="display: none; color: #888; margin-top: 8px;"></p>
         </div>
 
         <div class="responders-list" id="nearbyList">
@@ -1023,6 +1029,27 @@
             </label>
         </div>
 
+        <div class="form-group" id="sleepSettings">
+            <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
+                <input type="checkbox" id="sleepOn" style="width: auto;">
+                <span>🌙 Let me sleep at night</span>
+            </label>
+            <div id="sleepDetails">
+                <div style="display: flex; align-items: center; gap: 10px; margin: 10px 0;">
+                    <label for="sleepFrom" style="margin: 0;">From</label>
+                    <input type="time" id="sleepFrom" style="width: auto; flex: 1; min-width: 0; padding: 12px 8px;">
+                    <label for="sleepTo" style="margin: 0;">to</label>
+                    <input type="time" id="sleepTo" style="width: auto; flex: 1; min-width: 0; padding: 12px 8px;">
+                </div>
+                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
+                    <input type="checkbox" id="sleepWake" style="width: auto;">
+                    <span>Wake me if nobody else can help</span>
+                </label>
+                <p style="color: #888; font-size: 14px; margin-top: 8px;">People who are awake are always asked first. You are woken at most once for each SOS.</p>
+            </div>
+        </div>
+
+        <button class="btn btn-secondary" id="pauseBtn"></button>
         <button class="btn btn-secondary" id="testSirenBtn" onclick="testSiren()">🔊 Test the Siren</button>
         <button class="btn btn-primary" onclick="saveSettings()">💾 Save Settings</button>
         <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
@@ -1522,7 +1549,7 @@
                 if (count === 0) {
                     showToast('Nobody has answered yet, and no other helpers are nearby. Call emergency services.', 'error', 10000);
                 } else {
-                    showToast(`Nobody has answered yet: ${count} more helper${count === 1 ? '' : 's'} alerted further away`, '', 6000);
+                    showToast(`Nobody has answered yet: ${count} more helper${count === 1 ? '' : 's'} alerted`, '', 6000);
                 }
             });
 
@@ -1552,8 +1579,9 @@
                 const stats = await request('get-stats');
                 if (!stats) return;
                 const { nearbyCount: count } = stats;
-                document.getElementById('nearbyCount').textContent = `${count} helper${count === 1 ? '' : 's'} nearby`;
-                document.querySelector('.status-indicator').classList.toggle('nobody', count === 0);
+                const { asleepCount: asleep = 0 } = stats;
+                document.getElementById('nearbyCount').textContent = `${count} helper${count === 1 ? '' : 's'} nearby${asleep ? `, ${asleep} more asleep` : ''}`;
+                document.querySelector('.status-indicator').classList.toggle('nobody', count + asleep === 0);
                 document.getElementById('statAlerts').textContent = stats.activeAlerts;
                 document.getElementById('statResponded').textContent = stats.helped;
             }, 300);
@@ -1608,7 +1636,8 @@
         function registerWithServer() {
             if (!currentUser) return null;
             return request('register', {
-                location: currentLocation
+                location: currentLocation,
+                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
             });
         }
 
@@ -2344,6 +2373,7 @@
         function receiveAlert(data) {
             incomingAlertData = data;
             showIncomingAlert(data);
+            if (data.isQuiet) return; // seen before, or it is their sleep time: no siren again
             startAlarm();
 
             addNotification({
@@ -2782,6 +2812,8 @@
                 if (!data.success) throw new Error(data.error);
                 
                 document.getElementById('nearbyOnline').textContent = data.count || 0;
+                const { asleepCount: asleep = 0 } = data;
+                showNote('nearbyAsleep', asleep ? `🌙 ${asleep} more ${asleep === 1 ? 'is' : 'are'} asleep, and woken if nobody else can help` : '');
                 
                 const container = document.getElementById('nearbyList');
                 if (data.helpers.length > 0) {
@@ -2798,7 +2830,7 @@
                         </div>
                     `).join('');
                 } else {
-                    container.innerHTML = '<p style="color: #888; text-align: center; padding: 20px;">There are no helpers within 3 km yet</p>';
+                    container.innerHTML = `<p style="color: #888; text-align: center; padding: 20px;">${asleep ? 'Nobody is awake within 3 km' : 'There are no helpers within 3 km yet'}</p>`;
                 }
             } catch (error) {
                 console.error('Failed to load nearby:', error);
@@ -2814,6 +2846,8 @@
             document.querySelectorAll('.alert-type-checkbox').forEach(box => {
                 box.checked = !currentUser.alertTypes || currentUser.alertTypes.includes(box.value);
             });
+            loadSleep();
+            showPause();
         }
 
         // Save settings
@@ -2823,8 +2857,13 @@
             const settings = {
                 pushEnabled: document.getElementById('settingsPush').checked,
                 canReceiveAlerts: document.getElementById('settingsAvailable').checked,
-                alertTypes: Array.from(document.querySelectorAll('.alert-type-checkbox:checked')).map(cb => cb.value)
+                alertTypes: Array.from(document.querySelectorAll('.alert-type-checkbox:checked')).map(cb => cb.value),
+                sleep: readSleep()
             };
+            if (!settings.sleep.from || !settings.sleep.to || settings.sleep.from === settings.sleep.to) {
+                showToast('Choose two different times for your sleep', 'error');
+                return;
+            }
 
             if (await saveAccount('settings', settings)) showToast('Settings saved!', 'success');
         }
@@ -2964,6 +3003,7 @@
             updateNotificationCard();
             setCallButtons();
             if (currentUser) {
+                showPause();
                 document.getElementById('userNameDisplay').textContent = `Welcome, ${currentUser.name}`;
             }
         }
@@ -2999,5 +3039,6 @@
             });
         }
     </script>
+    <script src="sleep-settings.js"></script>
 </body>
 </html>

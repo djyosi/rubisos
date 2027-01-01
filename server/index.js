@@ -13,7 +13,8 @@ const { serveNamed } = require('./services/pages');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const applePush = require('./services/apple-push');
-const { isAvailable } = require('./services/availability');
+const { isAvailable, isPaused } = require('./services/availability');
+const { isTimeZone, sleepOf, isAsleep, canWake } = require('./services/sleep');
 const { checkArrival, NEARBY_KM } = require('./services/arrival');
 const { findAddress } = require('./services/geocoding');
 const { createAuth, isValidPhone, readToken, saveLogin, forgetLogin, readSavedLogin } = require('./services/auth');
@@ -69,6 +70,7 @@ const storage = createStorage({
             value.arrivalIsEnough = value.arrivalIsEnough ?? true;
             value.timeline = value.timeline || [];
             scheduleWidening(value);
+            scheduleWaking(value);
             scheduleCheck(value);
         }
     }
@@ -117,6 +119,8 @@ function describeUser(user) {
         medicalNotes: user.medicalNotes || '',
         emergencyContact: user.emergencyContact || { name: '', phone: '' },
         canReceiveAlerts: isAvailable(user),
+        pausedUntil: isPaused(user) ? user.pausedUntil : null,
+        sleep: sleepOf(user),
         pushEnabled: user.pushEnabled !== false,
         alertTypes: user.alertTypes || Object.keys(ALERT_TYPES),
         shareMedical: Boolean(user.shareMedical),
@@ -131,6 +135,12 @@ const WIDE_KM = 3;
 const ARRIVED_AFTER_MS = (Number(process.env.ARRIVED_AFTER_SECONDS) || 10) * 1000;
 const WIDEN_AFTER_MS = (Number(process.env.WIDEN_AFTER_SECONDS) || 60) * 1000;
 const ENOUGH_HELPERS = 3;
+// People in their sleep time are woken only when nobody else comes: the closest few, then a few more every minute
+const WAKE_AT_ONCE = 5;
+const WOKEN_RECENTLY_MS = 12 * 60 * 60 * 1000; // others go first
+// The server may have been off for hours. What it should have done long ago must not ring phones now.
+const TOO_LATE_MS = (Number(process.env.TOO_LATE_SECONDS) || 30 * 60) * 1000;
+const isTooLate = (due) => Date.now() - due > TOO_LATE_MS;
 // An alert never ends by itself. After this time its sender is asked whether they still need help,
 const CHECK_AFTER_MS = (Number(process.env.CHECK_AFTER_SECONDS) || 60 * 60) * 1000;
 // and without an answer the helpers are told.
@@ -177,16 +187,19 @@ function lookUpAddress(alert) {
         alert.streetAddress = found;
         notifyHelpers(alert, 'alert-address', { alertId: alert.alertId, address: found });
         if (!needsHelpers(alert)) return;
-        new Set(alert.recipients.map(r => r.phone).filter(wantsNews)).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
-            title: '🆘 SOS alert', body: describeNeed(alert), alertId: alert.alertId
+        // Their phones rang a moment ago: this only completes the message
+        findUndecided(alert).forEach(phone => push.pushTo(inMemoryUsers.get(phone), {
+            title: '🆘 SOS alert', body: describeNeed(alert), alertId: alert.alertId, isSilent: true
         }));
     });
 }
 
-// Alerts those close by, or everyone in the wider area when there are too few to wait for
+// Alerts those close by, or everyone in the wider area when there are too few to wait for.
+// Sleeping people are left alone for a minute, or woken at once when nobody is awake.
 function alertNearest(alert) {
     alertHelpers(alert, alert.radiusKm || NEAR_KM);
     if (alert.recipients.length < ENOUGH_HELPERS) alertHelpers(alert, WIDE_KM);
+    if (alert.radiusKm >= WIDE_KM) startWaking(alert, alert.recipients.length === 0);
     else scheduleWidening(alert);
 }
 
@@ -223,48 +236,106 @@ function correctLocation(alert, position) {
 // Keeps what happened to an alert and when, for the emergency center and for statistics
 const record = (alert, type, details = {}) => alert.timeline.push({ type, at: Date.now(), ...details });
 
-// Alerts everyone within this distance who was not alerted before. Returns how many that was.
+// Whether an SOS may reach this person now. Says nothing about how far they are, or whether they sleep.
+function canAsk(alert, user) {
+    const isReachable = user.isOnline || push.canPush(user);
+    const isAsked = alert.recipients.some(r => r.phone === user.phone);
+    return user.phone !== alert.senderPhone && !isAsked && isReachable && isAvailable(user)
+        && (!alert.testers || alert.testers.includes(user.phone))
+        && (!user.alertTypes || user.alertTypes.includes(alert.type));
+}
+
+function askHelper(alert, user, { isQuiet = false, isWoken = false } = {}) {
+    const { km, distance } = GeoService.describeTrip(user.currentLocation, alert.location);
+    emitTo(user.phone, 'incoming-alert', { ...describeRequest(alert, user), isQuiet });
+    // Also when the app seems open: a phone that was just locked still looks connected
+    const need = describeNeed(alert, km === null ? 'Tap for the location.' : `${distance} away.`);
+    push.pushTo(user, {
+        title: '🆘 SOS alert',
+        body: isWoken ? `Sorry to wake you: nobody else is coming yet. ${need}` : need,
+        alertId: alert.alertId,
+        isSilent: isQuiet
+    });
+    alert.recipients.push({
+        userId: user.id,
+        phone: user.phone,
+        notifiedAt: new Date(),
+        notificationMethod: user.socketId ? 'socket' : 'push',
+        ...(isWoken && { isWoken })
+    });
+    alert.totalNotified = alert.recipients.length;
+}
+
+// Alerts everyone within this distance who is awake and was not alerted before. Returns how many that was.
 // The distance never shrinks: the emergency center may have made it larger.
-function alertHelpers(alert, wantedKm) {
+function alertHelpers(alert, wantedKm, { isQuiet = false } = {}) {
     const radiusKm = Math.max(wantedKm, alert.radiusKm || 0);
     alert.radiusKm = radiusKm;
     const before = alert.recipients.length;
 
-    inMemoryUsers.forEach((user, phone) => {
-        const reachable = user.isOnline || push.canPush(user);
-        const alreadyAlerted = alert.recipients.some(r => r.phone === phone);
-        if (phone === alert.senderPhone || alreadyAlerted || !reachable || !isAvailable(user)) return;
-        if (alert.testers && !alert.testers.includes(phone)) return;
-        if (user.alertTypes && !user.alertTypes.includes(alert.type)) return;
-
+    inMemoryUsers.forEach(user => {
+        if (!canAsk(alert, user) || isAsleep(user)) return;
         // Helpers whose location is unknown may be close, so they are included in the wider group
-        const { km, distance } = GeoService.describeTrip(user.currentLocation, alert.location);
+        const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
         if (km === null ? radiusKm < WIDE_KM : km > radiusKm) return;
-
-        if (user.socketId) io.to(user.socketId).emit('incoming-alert', describeRequest(alert, user));
-        // Also when the app seems open: a phone that was just locked still looks connected
-        push.pushTo(user, {
-            title: '🆘 SOS alert',
-            body: describeNeed(alert, km === null ? 'Tap for the location.' : `${distance} away.`),
-            alertId: alert.alertId
-        });
-        alert.recipients.push({
-            userId: user.id,
-            phone,
-            notifiedAt: new Date(),
-            notificationMethod: user.socketId ? 'socket' : 'push'
-        });
+        askHelper(alert, user, { isQuiet });
     });
-
-    alert.totalNotified = alert.recipients.length;
     return alert.recipients.length - before;
+}
+
+// Starts asking people in their sleep time: now, or in a minute if nobody comes. Returns how many were woken now.
+function startWaking(alert, isNow) {
+    alert.wakeUntil = alert.wakeUntil || 1; // how many have to be coming before sleeping people are left alone
+    if (isNow) return wakeMore(alert);
+    if (alert.wakeAt > Date.now()) return 0; // already planned
+    alert.wakeAt = Date.now() + WIDEN_AFTER_MS;
+    scheduleWaking(alert);
+    return 0;
+}
+
+function wakeMore(alert) {
+    alert.wakeAt = null;
+    if (!needsHelpers(alert) || alert.responders.length >= alert.wakeUntil) return 0;
+    const wasWoken = (user) => Date.now() - (user.wokenAt || 0) < WOKEN_RECENTLY_MS;
+    const closest = Array.from(inMemoryUsers.values())
+        .filter(user => canAsk(alert, user) && isAsleep(user) && canWake(user))
+        .map(user => ({ user, km: GeoService.describeTrip(user.currentLocation, alert.location).km ?? WIDE_KM }))
+        .filter(({ km }) => km <= WIDE_KM)
+        .sort((a, b) => wasWoken(a.user) - wasWoken(b.user) || a.km - b.km)
+        .slice(0, WAKE_AT_ONCE);
+    if (closest.length === 0) return 0;
+
+    closest.forEach(({ user }) => {
+        askHelper(alert, user, { isWoken: true });
+        user.wokenAt = Date.now();
+    });
+    record(alert, 'woken', { count: closest.length });
+    console.log(`🌙 SOS ${alert.alertId}: ${closest.length} sleeping users woken`);
+    alert.wakeAt = Date.now() + WIDEN_AFTER_MS;
+    scheduleWaking(alert);
+    return closest.length;
+}
+
+// Also after a restart
+function scheduleWaking(alert) {
+    const { alertId, wakeAt } = alert;
+    if (alert.status !== 'active' || !wakeAt || isTooLate(wakeAt)) return;
+    setTimeout(() => {
+        const current = inMemoryAlerts.get(alertId);
+        if (current.wakeAt !== wakeAt) return; // something else happened meanwhile
+        const helpersNotified = wakeMore(current);
+        if (helpersNotified === 0) return;
+        emitTo(current.senderPhone, 'alert-widened', { alertId, helpersNotified });
+        updateSender(current);
+    }, Math.max(wakeAt - Date.now(), 3000)).unref();
 }
 
 // Also after a restart, when part of the waiting time has passed
 function scheduleWidening(alert) {
-    if (alert.status !== 'active' || alert.radiusKm >= WIDE_KM) return;
+    const due = alert.createdAt.getTime() + WIDEN_AFTER_MS;
+    if (alert.status !== 'active' || alert.radiusKm >= WIDE_KM || isTooLate(due)) return;
     // At least a few seconds, so that helpers can reconnect after a restart
-    const wait = Math.max(alert.createdAt.getTime() + WIDEN_AFTER_MS - Date.now(), 3000);
+    const wait = Math.max(due - Date.now(), 3000);
     setTimeout(() => widenAlert(inMemoryAlerts.get(alert.alertId)), wait).unref();
 }
 
@@ -303,9 +374,10 @@ function describeMedical(alert) {
 // Nobody close by is coming: ask people further away
 function widenAlert(alert) {
     if (alert.status !== 'active' || alert.responders.length > 0 || alert.radiusKm >= WIDE_KM) return;
-    const helpersNotified = alertHelpers(alert, WIDE_KM);
-    record(alert, 'widened', { count: helpersNotified });
-    console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${helpersNotified} more users`);
+    const added = alertHelpers(alert, WIDE_KM);
+    record(alert, 'widened', { count: added });
+    console.log(`🚨 SOS ${alert.alertId} widened to ${WIDE_KM} km: ${added} more users`);
+    const helpersNotified = added + startWaking(alert, true);
     emitTo(alert.senderPhone, 'alert-widened', { alertId: alert.alertId, helpersNotified });
     updateSender(alert);
 }
@@ -321,11 +393,17 @@ function findNearby(user) {
     });
 }
 
+// Those who may not be woken cannot help now
+function countNearby(user) {
+    const sleeping = findNearby(user).filter(other => isAsleep(other));
+    return { nearbyCount: findNearby(user).length - sleeping.length, asleepCount: sleeping.filter(canWake).length };
+}
+
 // The numbers on the home screen
 function describeStats(user) {
     const alerts = Array.from(inMemoryAlerts.values());
     return {
-        nearbyCount: findNearby(user).length,
+        ...countNearby(user),
         activeAlerts: alerts.filter(a => a.status === 'active' && canSeeAlert(a, user)).length,
         helped: alerts.filter(a => a.responders.some(r => r.phone === user.phone && r.status === 'arrived')).length
     };
@@ -347,9 +425,9 @@ function emitTo(phone, event, payload) {
 // Whether an alerted person still wants to hear about it
 const wantsNews = (phone) => inMemoryUsers.has(phone) && isAvailable(inMemoryUsers.get(phone));
 
-// People who were alerted and have not said whether they come
+// People who were alerted and have not said whether they come. Those who can't help are not bothered again.
 function findUndecided(alert) {
-    return [...new Set(alert.recipients.map(r => r.phone))]
+    return [...new Set(alert.recipients.filter(r => !r.declinedAt).map(r => r.phone))]
         .filter(phone => wantsNews(phone) && !alert.withdrawn.includes(phone) && !alert.responders.some(r => r.phone === phone));
 }
 
@@ -360,27 +438,33 @@ function announceEnough(alert) {
     findUndecided(alert).forEach(phone => {
         emitTo(phone, 'alert-enough', { alertId: alert.alertId, message });
         if (alert.toldEnough) return; // one push message about it is plenty
-        push.pushTo(inMemoryUsers.get(phone), { title: '✅ Help is there', body: `${message}.`, alertId: alert.alertId });
+        push.pushTo(inMemoryUsers.get(phone), {
+            title: '✅ Help is there', body: `${message}.`, alertId: alert.alertId, isSilent: true
+        });
     });
     alert.toldEnough = true;
 }
 
 // Asks everyone in the wider area, also those who were asked before. Returns how many were asked.
-function askEveryone(alert, radiusKm = WIDE_KM) {
-    const undecided = findUndecided(alert);
-    undecided.forEach(phone => {
-        const helper = inMemoryUsers.get(phone);
-        if (!helper) return;
-        emitTo(phone, 'incoming-alert', describeRequest(alert, helper));
-        push.pushTo(helper, { title: '🆘 Help is still needed', body: describeNeed(alert), alertId: alert.alertId });
+// Nobody is woken twice for the same alert. isQuiet: nobody's phone makes a sound, and nobody is woken.
+function askEveryone(alert, radiusKm = WIDE_KM, { isQuiet = false } = {}) {
+    const undecided = findUndecided(alert).map(phone => inMemoryUsers.get(phone));
+    undecided.forEach(helper => {
+        const isSilent = isQuiet || isAsleep(helper);
+        emitTo(helper.phone, 'incoming-alert', { ...describeRequest(alert, helper), isQuiet: isSilent });
+        push.pushTo(helper, { title: '🆘 Help is still needed', body: describeNeed(alert), alertId: alert.alertId, isSilent });
     });
     alert.toldEnough = false;
-    return undecided.length + alertHelpers(alert, radiusKm);
+    const added = alertHelpers(alert, radiusKm, { isQuiet });
+    if (isQuiet) return undecided.length + added;
+    const isAnyoneAwake = added > 0 || undecided.some(helper => !isAsleep(helper));
+    return undecided.length + added + startWaking(alert, !isAnyoneAwake);
 }
 
 function askForMore(alert, radiusKm) {
     alert.helpersWanted = alert.responders.length + ENOUGH_HELPERS;
     alert.arrivalIsEnough = false;
+    alert.wakeUntil = alert.responders.length + 1;
     return askEveryone(alert, radiusKm);
 }
 
@@ -407,11 +491,11 @@ function describeOwnAlert(alert) {
 }
 
 // Also when the app is closed. Where a noise could give the caller away, it comes without a sound.
-function pushToCaller(alert, message) {
+function pushToCaller(alert, { isSilent = false, ...message }) {
     const caller = inMemoryUsers.get(alert.senderPhone);
     const devices = push.canPush(caller) ? caller.pushDevices.length : 0;
     console.log(`📲 "${message.title.split(' ')[0]}" for the caller of ${alert.alertId}: ${devices} devices with notifications`);
-    push.pushTo(caller, { ...message, alertId: alert.alertId, isSilent: Boolean(ALERT_TYPES[alert.type].isQuiet) });
+    push.pushTo(caller, { ...message, alertId: alert.alertId, isSilent: isSilent || Boolean(ALERT_TYPES[alert.type].isQuiet) });
 }
 
 const updateSender = (alert) => emitTo(alert.senderPhone, 'alert-state', describeOwnAlert(alert));
@@ -420,14 +504,18 @@ const updateSender = (alert) => emitTo(alert.senderPhone, 'alert-state', describ
 function keepGoing(alert) {
     alert.expiresAt = new Date(Date.now() + CHECK_AFTER_MS);
     alert.isAsking = false;
+    alert.askedCallerAt = null;
     scheduleCheck(alert);
 }
+
+const answerDue = (alert) => (alert.askedCallerAt || alert.expiresAt.getTime()) + ANSWER_WITHIN_MS;
 
 function scheduleCheck(alert) {
     if (alert.status !== 'active') return;
     const { alertId, isAsking = false } = alert;
     const expiresAt = alert.expiresAt.getTime();
-    const due = expiresAt + (isAsking ? ANSWER_WITHIN_MS : 0);
+    // From when they were really asked, which can be late after a restart
+    const due = isAsking ? answerDue(alert) : expiresAt;
     setTimeout(() => {
         const current = inMemoryAlerts.get(alertId);
         // Something else may have happened meanwhile, with a check of its own
@@ -439,10 +527,13 @@ function scheduleCheck(alert) {
 function checkSender(alert) {
     if (!alert.isAsking) {
         alert.isAsking = true;
+        alert.askedCallerAt = Date.now();
+        alert.isAskedLate = isTooLate(alert.expiresAt.getTime());
         record(alert, 'asked');
         updateSender(alert);
         pushToCaller(alert, {
-            title: '❓ Do you still need help?', body: `Open ${APP_NAME} and tell us how you are.`
+            title: '❓ Do you still need help?', body: `Open ${APP_NAME} and tell us how you are.`,
+            isSilent: Boolean(alert.isUnanswered) // once with a sound, not every hour of the night
         });
         scheduleCheck(alert);
         return;
@@ -458,7 +549,10 @@ function checkSender(alert) {
             emitTo(phone, 'alert-unanswered', { alertId: alert.alertId, message });
             push.pushTo(inMemoryUsers.get(phone), { title: '⚠️ No answer', body: message, alertId: alert.alertId });
         });
-        if (alert.responders.length === 0) askEveryone(alert);
+        if (alert.responders.length === 0) {
+            alert.wakeUntil = 1;
+            askEveryone(alert, WIDE_KM, { isQuiet: alert.isAskedLate || isTooLate(answerDue(alert)) });
+        }
     }
     keepGoing(alert);
 }
@@ -531,13 +625,13 @@ function endAlert(alert, end) {
         emitTo(helper.phone, 'alert-over', news);
         push.pushTo(inMemoryUsers.get(helper.phone), { title: `✅ ${news.title}`, body: news.message, alertId: alert.alertId });
     });
-    // The others never said they would come
+    // The others never said they would come, so this only takes the place of the SOS on their screen
     new Set(alert.recipients.map(r => r.phone)).forEach(phone => {
         if (alert.responders.some(r => r.phone === phone)) return;
         emitTo(phone, 'alert-cancelled', { alertId: alert.alertId });
         if (!wantsNews(phone)) return;
         push.pushTo(inMemoryUsers.get(phone), {
-            title: 'The alert is over', body: `${alert.senderName} no longer needs help.`, alertId: alert.alertId
+            title: 'The alert is over', body: `${alert.senderName} no longer needs help.`, alertId: alert.alertId, isSilent: true
         });
     });
 }
@@ -703,7 +797,7 @@ function findPendingAlert(helper) {
     if (!isAvailable(helper)) return undefined;
     return Array.from(inMemoryAlerts.values())
         .filter(a => needsHelpers(a)
-            && a.recipients.some(r => r.phone === helper.phone)
+            && a.recipients.some(r => r.phone === helper.phone && !r.declinedAt)
             && !a.responders.some(r => r.phone === helper.phone)
             && !a.withdrawn.includes(helper.phone))
         .pop();
@@ -913,7 +1007,7 @@ app.get('/api/alerts/all-active', (req, res) => {
 });
 
 // Other routes
-const account = createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAlerts, describeUser, findNearby, cleanText });
+const account = createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAlerts, describeUser, findNearby, countNearby, cleanText });
 app.use('/api/users', account.users);
 app.use('/api/alerts', account.alerts);
 
@@ -962,6 +1056,7 @@ io.on('connection', (socket) => {
             user.isOnline = true;
             user.lastActive = new Date();
             if (location) user.currentLocation = { ...location, timestamp: new Date() };
+            if (isTimeZone(data?.timeZone)) user.timeZone = data.timeZone;
             
             socket.userId = user.id;
             activeSockets.set(user.id, socket.id);
@@ -980,7 +1075,11 @@ io.on('connection', (socket) => {
                 userId: user.id,
                 user: describeUser(user),
                 version: APP_VERSION,
-                pendingAlert: pendingAlert ? describeRequest(pendingAlert, user) : null,
+                // Someone who has seen it already needs no siren again
+                pendingAlert: pendingAlert ? {
+                    ...describeRequest(pendingAlert, user),
+                    isQuiet: pendingAlert.recipients.some(r => r.phone === phone && r.seenAt)
+                } : null,
                 journey: findJourney(user),
                 activeAlert: ownAlert ? describeOwnAlert(ownAlert) : null,
                 alertOver: findUnreadEnd(phone),
@@ -1246,7 +1345,11 @@ io.on('connection', (socket) => {
             const remaining = alert.responders.length;
             // Time was lost, so ask everyone in the wider area now
             let added = 0;
-            if (remaining === 0) added = alert.toldEnough ? askEveryone(alert) : alertHelpers(alert, WIDE_KM);
+            if (remaining === 0) {
+                alert.wakeUntil = 1;
+                added = alert.toldEnough ? askEveryone(alert) : alertHelpers(alert, WIDE_KM);
+                if (!alert.toldEnough) added += startWaking(alert, added === 0);
+            }
             const people = (count) => `${count} ${count === 1 ? 'helper' : 'helpers'}`;
             let message = `${responder.name} can no longer come. `;
             if (remaining > 0) message += `${people(remaining)} ${remaining === 1 ? 'is' : 'are'} still coming.`;
