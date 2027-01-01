@@ -1,11 +1,11 @@
 {
   "skills": {
-    "observability-and-instrumentation": {
-      "commit": "abeb209c43eb9fff62ab078d48c16d8d11d6257c",
-      "computedHash": "3720071b84c8ee80bd5649dbc66da14a5a7b94262c672ca56bcb5b7480b463c4",
+    "accessibility": {
+      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+      "computedHash": "c668809f5df57feb87cc06f1bc37fb340d1d92e26bacb6edbeab9258d22e76a5",
       "installMode": "copy",
-      "skillPath": "skills/observability-and-instrumentation/SKILL.md",
-      "source": "addyosmani/agent-skills",
+      "skillPath": "skills/accessibility/SKILL.md",
+      "source": "addyosmani/web-quality-skills",
       "sourceType": "github"
     },
     "frontend-design": {
@@ -16,12 +16,20 @@
       "source": "anthropics/skills",
       "sourceType": "github"
     },
-    "accessibility": {
-      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
-      "computedHash": "c668809f5df57feb87cc06f1bc37fb340d1d92e26bacb6edbeab9258d22e76a5",
+    "observability-and-instrumentation": {
+      "commit": "abeb209c43eb9fff62ab078d48c16d8d11d6257c",
+      "computedHash": "3720071b84c8ee80bd5649dbc66da14a5a7b94262c672ca56bcb5b7480b463c4",
       "installMode": "copy",
-      "skillPath": "skills/accessibility/SKILL.md",
-      "source": "addyosmani/web-quality-skills",
+      "skillPath": "skills/observability-and-instrumentation/SKILL.md",
+      "source": "addyosmani/agent-skills",
+      "sourceType": "github"
+    },
+    "playwright-best-practices": {
+      "commit": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf",
+      "computedHash": "111e9d3e9d63dea34814120fb6583c0b28ee45371662801d8e8d8bdf4b05dcb0",
+      "installMode": "copy",
+      "skillPath": "playwright-best-practices/SKILL.md",
+      "source": "currents-dev/playwright-best-practices-skill",
       "sourceType": "github"
     }
   },
