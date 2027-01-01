@@ -508,12 +508,14 @@ function keepGoing(alert) {
     scheduleCheck(alert);
 }
 
+const answerDue = (alert) => (alert.askedCallerAt || alert.expiresAt.getTime()) + ANSWER_WITHIN_MS;
+
 function scheduleCheck(alert) {
     if (alert.status !== 'active') return;
     const { alertId, isAsking = false } = alert;
     const expiresAt = alert.expiresAt.getTime();
     // From when they were really asked, which can be late after a restart
-    const due = isAsking ? (alert.askedCallerAt || expiresAt) + ANSWER_WITHIN_MS : expiresAt;
+    const due = isAsking ? answerDue(alert) : expiresAt;
     setTimeout(() => {
         const current = inMemoryAlerts.get(alertId);
         // Something else may have happened meanwhile, with a check of its own
@@ -549,7 +551,7 @@ function checkSender(alert) {
         });
         if (alert.responders.length === 0) {
             alert.wakeUntil = 1;
-            askEveryone(alert, WIDE_KM, { isQuiet: alert.isAskedLate });
+            askEveryone(alert, WIDE_KM, { isQuiet: alert.isAskedLate || isTooLate(answerDue(alert)) });
         }
     }
     keepGoing(alert);
