@@ -2,19 +2,17 @@
 
 ## To do
 
-### Quiet hours at night for helpers
-Some helpers do not want alerts while they sleep. To think through before building:
-- [ ] Does each helper choose their own hours, and is it off until they do?
-- [ ] Can they still choose to be woken for the most serious types, or for someone very close by?
-- [ ] Do the caller and the emergency center see how many helpers are really available at night?
-- [ ] What happens when everyone nearby has quiet hours: search further away, or wake them after all?
-
-(The emergency center can already pause a helper for 8 hours.)
-
 ### Secret "I'm not really safe" signal
 - [ ] Someone who is forced to end their alert can warn the helpers without it showing on their screen
 
 ## Done
+
+- Sleep time for helpers, 23:00 to 07:00 until they choose otherwise (`server/services/sleep.js`). An SOS asks the people
+  who are awake first. If nobody comes within a minute, or nobody is awake, it wakes the 5 closest sleeping people within
+  3 km, then 5 more every minute. Each can choose never to be woken. Nobody is woken twice for the same SOS.
+- A helper can pause their own alerts for 8 hours. The emergency center can do it for them too.
+- Only the SOS itself makes a sound for people who have not answered. The street address, "enough help" and "it is over"
+  replace it silently.
 
 - Live "find the caller" map within 300 m: both people, distance, direction, a compass arrow, GPS accuracy, and
   "Make their phone ring" (not for Violence or threat, Break-in and Feeling unsafe). In the web app both phones

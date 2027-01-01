@@ -44,7 +44,7 @@ function removeSession(user, sessionId) {
     if (user?.pushDevices) user.pushDevices = user.pushDevices.filter(d => d.sessionId !== sessionId);
 }
 
-// message: { title, body, alertId }. Never rejects, and never delays the caller.
+// message: { title, body, alertId, isSilent }. Never rejects, and never delays the caller.
 function pushTo(user, message) {
     // The symbol in the title tells which message it was, without the names in it
     const about = { user: log.describeId(user?.id), sos: message.alertId && log.describeId(message.alertId), message: message.title.split(' ')[0] };
@@ -58,7 +58,9 @@ function pushTo(user, message) {
         try {
             if (device.appleToken) await applePush.send(device.appleToken, message);
             else await webpush.sendNotification(device.subscription, JSON.stringify(message), {
-                urgency: 'high', TTL: 60 * 60, timeout: 10000
+                urgency: message.isSilent ? 'normal' : 'high', TTL: 60 * 60, timeout: 10000,
+                // A phone that was off gets only the latest message about an alert, not all of them
+                ...(message.alertId && { topic: message.alertId.replaceAll('-', '') })
             });
             log.info('📲 push accepted', { ...about, to, ms: Date.now() - startedAt });
         } catch (error) {

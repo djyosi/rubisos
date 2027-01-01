@@ -62,7 +62,7 @@ async function send(token, { title, body, alertId, isSilent = false }) {
     const config = readConfig();
     if (!config) throw new Error('Push messages to the iPhone app are not set up');
     const payload = JSON.stringify({
-        aps: { alert: { title, body }, 'interruption-level': 'time-sensitive', ...(!isSilent && { sound: 'default' }) },
+        aps: { alert: { title, body }, 'interruption-level': isSilent ? 'passive' : 'time-sensitive', ...(!isSilent && { sound: 'default' }) },
         alertId
     });
     const headers = {

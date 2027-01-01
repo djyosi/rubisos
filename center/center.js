@@ -17,6 +17,7 @@ const END_REASONS = {
 const EVENTS = {
     sent: (e, name) => `${name} sent the SOS. ${e.count} alerted`,
     widened: e => `Nobody was coming: ${e.count} more alerted further away`,
+    woken: e => `Nobody else was coming: ${e.count} woken in their sleep time`,
     coming: e => `${e.name} is coming`,
     located: (e, name) => `The position of ${name} was corrected`,
     withdrew: e => `${e.name} can no longer come`,
@@ -333,10 +334,11 @@ const ANSWERS = {
 };
 
 // Someone who was alerted and is not helping
-function makeAsked({ id, name, answer, at, distance, pausedUntil }) {
+function makeAsked({ id, name, answer, at, distance, pausedUntil, isAsleep, isWoken }) {
     const item = make('li');
     item.dataset.id = id;
     item.append(make('strong', '', name), make('div', 'muted', ANSWERS[answer](at && describeClock(at))), make('div', 'muted', distance));
+    if (isAsleep) item.append(make('div', 'muted', isWoken ? '🌙 Sleep time: was woken for this' : '🌙 Sleep time'));
     if (pausedUntil) {
         const time = new Date(pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         item.append(make('div', '', `⏸️ Gets no alerts until ${time}`));
