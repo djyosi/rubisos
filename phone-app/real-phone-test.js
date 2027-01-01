@@ -27,9 +27,7 @@ async function devicectl(...args) {
     } finally { fs.rmSync(file, { force: true }); }
 }
 const open = id => devicectl('device', 'process', 'launch', id);
-const readLock = async () => {
-    try { return await devicectl('device', 'info', 'lockState'); } catch (error) { return { unknown: error.message.split('\n')[0] }; }
-};
+const isLocked = async () => (await devicectl('device', 'info', 'lockState')).passcodeRequired;
 
 async function until(isTrue, seconds, text) {
     for (let i = 0; i < seconds; i++) {
@@ -90,14 +88,14 @@ async function run() {
 
         // A map keeps the screen on. Behind Settings the phone locks by itself.
         await open('com.apple.Preferences');
-        console.log('Before locking:', JSON.stringify(await readLock()));
+        check(await isLocked() === false, 'the phone says that it is not locked yet');
         say('LOCK: press the side button now, or leave the iPhone alone until its screen is off.');
-        await wait(Number(process.env.LOCK_WAIT) || 330); // the longest automatic setting is 5 minutes
-        console.log('Locked?', JSON.stringify(await readLock()));
+        for (let i = 0; i < 24 && !await isLocked(); i++) await wait(15); // the longest automatic setting is 5 minutes
+        check(await isLocked(), 'the phone is locked');
         const lockedAt = Date.now();
         await comeCloser(2, 0.4, LOCKED_MINUTES);
         checkGaps(lockedAt, 'locked');
-        console.log('Still locked?', JSON.stringify(await readLock()));
+        check(await isLocked(), 'the phone is still locked');
         check(background.since === coveredAt, 'the app was never on the screen');
         say(`The caller saw: ${seen.join(', ')}`);
 
