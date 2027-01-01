@@ -109,7 +109,7 @@ async function unlockSound() {
             else silenceSiren();
         }
     } catch (error) {
-        console.error('Sound is still blocked:', error);
+        if (error.name !== 'AbortError') console.error('Sound is still blocked:', error); // otherwise it was stopped on purpose
     }
     updateSoundHint();
 }
@@ -127,7 +127,10 @@ function startAlarm() {
         if (Date.now() > endsAt) return stopAlarm();
         if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
     }, 1500);
-    playSiren().catch(error => console.error('The siren is blocked until a tap:', error)).then(updateSoundHint);
+    playSiren().catch(error => {
+        // Answered before it could start: nothing is blocked
+        if (error.name !== 'AbortError') console.error('The siren is blocked until a tap:', error);
+    }).then(updateSoundHint);
     setTimeout(reportSiren, 1000);
 }
 

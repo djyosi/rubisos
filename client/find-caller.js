@@ -126,7 +126,7 @@ async function openFind() {
     }
     if (!isFinding) return;
     if (!findMap) {
-        findMap = L.map('findMap', { zoomControl: false }).setView([callerPosition.lat, callerPosition.lng], 17);
+        findMap = L.map('findMap', { zoomControl: false, zoomAnimation: false }).setView([callerPosition.lat, callerPosition.lng], 17);
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
             maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         }).addTo(findMap);
@@ -141,7 +141,7 @@ function closeFind() {
     heading = null;
     ['deviceorientation', 'deviceorientationabsolute'].forEach(type => window.removeEventListener(type, readCompass));
     closeModal('findModal');
-    findMap?.remove(); // the next time may be about someone else
+    findMap?.stop().remove(); // the next time may be about someone else
     findMap = null;
     findMarks = null;
     shareLocationWhileComing();

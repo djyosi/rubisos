@@ -68,7 +68,6 @@ app.use('/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/di
 
 const inMemoryUsers = new Map();
 const inMemoryAlerts = new Map();
-const activeSockets = new Map();
 const sessions = new Map();
 
 // For the log: the account, or for a phone without one a name that only lasts until the server restarts
@@ -270,9 +269,15 @@ function record(alert, type, details = {}, person = undefined) {
     });
 }
 
+// Someone in an emergency is not asked to help others: a siren could give them away. An SOS that its sender
+// seems to have forgotten does not count.
+const needsHelp = (phone) => Array.from(inMemoryAlerts.values())
+    .some(a => a.status === 'active' && a.senderPhone === phone && !a.isUnanswered);
+
 // Why an SOS cannot go to this person now, or null. Says nothing about how far they are, or whether they sleep.
 function findProblem(alert, user) {
     if (user.phone === alert.senderPhone || alert.recipients.some(r => r.phone === user.phone)) return 'asked';
+    if (needsHelp(user.phone)) return 'needsHelp';
     if (!user.isOnline && !push.canPush(user)) return 'offline';
     if (!isAvailable(user)) return isPaused(user) ? 'paused' : 'switchedOff';
     if (alert.testers && !alert.testers.includes(user.phone)) return 'notTester';
@@ -465,10 +470,10 @@ function needsHelpers(alert) {
     return alert.status === 'active' && !isEnough;
 }
 
-// Sends an event to one user, if their app is open
+// Sends an event to one user, on every phone where their app is open
+const roomOf = (phone) => `user:${phone}`;
 function emitTo(phone, event, payload) {
-    const user = inMemoryUsers.get(phone);
-    if (user?.socketId) io.to(user.socketId).emit(event, payload);
+    io.to(roomOf(phone)).emit(event, payload);
 }
 
 // Whether an alerted person still wants to hear about it
@@ -497,7 +502,7 @@ function announceEnough(alert) {
 // Asks everyone in the wider area, also those who were asked before. Returns how many were asked.
 // Nobody is woken twice for the same alert. isQuiet: nobody's phone makes a sound, and nobody is woken.
 function askEveryone(alert, radiusKm = WIDE_KM, { isQuiet = false } = {}) {
-    const undecided = findUndecided(alert).map(phone => inMemoryUsers.get(phone));
+    const undecided = findUndecided(alert).filter(phone => !needsHelp(phone)).map(phone => inMemoryUsers.get(phone));
     undecided.forEach(helper => {
         const isSilent = isQuiet || isAsleep(helper);
         emitTo(helper.phone, 'incoming-alert', { ...describeRequest(alert, helper), isQuiet: isSilent });
@@ -530,7 +535,8 @@ function describeOwnAlert(alert) {
         responders: alert.responders.map(describeResponder),
         question,
         endedBy: alert.endedBy || null,
-        canAskMore: !needsHelpers(alert),
+        // Also when the one who is coming takes too long, and people further away do not know yet
+        canAskMore: !needsHelpers(alert) || (alert.responders.length > 0 && alert.radiusKm < WIDE_KM),
         helpersNotified: alert.recipients.length,
         isWidened: alert.radiusKm >= WIDE_KM,
         isTest: Boolean(alert.testers),
@@ -698,10 +704,7 @@ function canSeeAlert(alert, user) {
 // Sends an event to everyone who was alerted, not only those who answered
 function notifyHelpers(alert, event, payload) {
     const phones = new Set([...alert.recipients, ...alert.responders].map(p => p.phone));
-    phones.forEach(phone => {
-        const helper = inMemoryUsers.get(phone);
-        if (helper?.socketId) io.to(helper.socketId).emit(event, payload);
-    });
+    phones.forEach(phone => emitTo(phone, event, payload));
 }
 
 // What the sender sees about someone who is helping
@@ -779,10 +782,7 @@ function shareProgress(helper) {
 
         const isAlmostThere = responder.status === 'coming' && km <= NEARBY_KM && !responder.wasNear;
         if (isAlmostThere) responder.wasNear = true;
-        const sender = inMemoryUsers.get(alert.senderPhone);
-        if (sender?.socketId) {
-            io.to(sender.socketId).emit('responder-progress', { alertId: alert.alertId, isAlmostThere, ...describeResponder(responder) });
-        }
+        emitTo(alert.senderPhone, 'responder-progress', { alertId: alert.alertId, isAlmostThere, ...describeResponder(responder) });
         if (isAlmostThere) {
             record(alert, 'nearby', { name: responder.name }, responder.userId);
             pushToCaller(alert, { title: `📍 ${responder.name} is nearby`, body: `${GeoService.formatDistance(km)} away from you.` });
@@ -842,7 +842,7 @@ function findJourney(helper) {
 
 // The latest alert still waiting for this helper's answer
 function findPendingAlert(helper) {
-    if (!isAvailable(helper)) return undefined;
+    if (!isAvailable(helper) || needsHelp(helper.phone)) return undefined;
     return Array.from(inMemoryAlerts.values())
         .filter(a => needsHelpers(a)
             && a.recipients.some(r => r.phone === helper.phone && !r.declinedAt)
@@ -1131,6 +1131,9 @@ io.on('connection', (socket) => {
         if (typeof ack === 'function') ack(payload);
     };
 
+    // Answered here, so their other phones need no answer anymore
+    const closeElsewhere = (alertId) => socket.to(roomOf(socket.userPhone)).emit('alert-cancelled', { alertId });
+
     const connectedAt = Date.now();
     log.info('🔌 connected', { user: describeWho(socket.userPhone), connection: log.clean(socket.id, 6) });
 
@@ -1156,7 +1159,7 @@ io.on('connection', (socket) => {
             if (isTimeZone(data?.timeZone)) user.timeZone = data.timeZone;
             
             socket.userId = user.id;
-            activeSockets.set(user.id, socket.id);
+            socket.join(roomOf(phone));
             
             // The same connection registers again with every new location
             if (!socket.isRegistered) log.info('✅ online', { user: describeId(user.id), hasLocation: Boolean(user.currentLocation) });
@@ -1409,13 +1412,9 @@ io.on('connection', (socket) => {
                 responder.alertsResponded = (responder.alertsResponded || 0) + 1;
             }
 
-            // Notify sender
-            const sender = inMemoryUsers.get(alert.senderPhone);
-            if (!alreadyResponding && sender && sender.socketId) {
-                io.to(sender.socketId).emit('help-coming', { alertId, ...describeResponder(alert.responders.at(-1)) });
-            }
-
             if (!alreadyResponding) {
+                closeElsewhere(alertId);
+                emitTo(alert.senderPhone, 'help-coming', { alertId, ...describeResponder(alert.responders.at(-1)) });
                 pushToCaller(alert, { title: `🚗 ${responder.name} is on the way to you`, body: `ETA: ${eta.formatted}. Phone: ${responder.phone}` });
             }
 
@@ -1452,16 +1451,15 @@ io.on('connection', (socket) => {
                 added = alert.toldEnough ? askEveryone(alert) : alertHelpers(alert, WIDE_KM);
                 if (!alert.toldEnough) added += startWaking(alert, added === 0);
             }
+            const there = alert.responders.filter(r => r.status === 'arrived').map(r => r.name);
             const people = (count) => `${count} ${count === 1 ? 'helper' : 'helpers'}`;
             let message = `${responder.name} can no longer come. `;
-            if (remaining > 0) message += `${people(remaining)} ${remaining === 1 ? 'is' : 'are'} still coming.`;
+            if (there.length > 0) message += `${there.join(' and ')} ${there.length === 1 ? 'is' : 'are'} with you.`;
+            else if (remaining > 0) message += `${people(remaining)} ${remaining === 1 ? 'is' : 'are'} still coming.`;
             else if (added > 0) message += `Nobody else is coming yet: ${added} more ${added === 1 ? 'helper' : 'helpers'} alerted.`;
             else message += 'Nobody else is coming yet. Call emergency services.';
 
-            const sender = inMemoryUsers.get(alert.senderPhone);
-            if (sender?.socketId) {
-                io.to(sender.socketId).emit('responder-withdrew', { alertId, responderPhone: responder.phone, message });
-            }
+            emitTo(alert.senderPhone, 'responder-withdrew', { alertId, responderPhone: responder.phone, message });
             pushToCaller(alert, { title: '⚠️ A helper can no longer come', body: message });
 
             updateSender(alert);
@@ -1477,6 +1475,7 @@ io.on('connection', (socket) => {
         const recipient = inMemoryAlerts.get(data?.alertId)?.recipients.find(r => r.phone === socket.userPhone);
         if (!recipient || recipient[field]) return;
         recipient[field] = Date.now();
+        if (field === 'declinedAt') closeElsewhere(data.alertId);
         log.info(event === 'alert-seen' ? '👀 alert seen' : '🙅 alert declined', { sos: describeId(data.alertId), user: describeId(recipient.userId) });
     });
     noteAnswer('alert-seen', 'seenAt');
@@ -1680,12 +1679,12 @@ io.on('connection', (socket) => {
 
         if (socket.userPhone) {
             const user = inMemoryUsers.get(socket.userPhone);
-            // Ignore an old connection closing after the user has already reconnected
+            // They may have reconnected already, or have the app open on another phone
+            const [other = null] = io.sockets.adapter.rooms.get(roomOf(socket.userPhone)) || [];
             if (user && user.socketId === socket.id) {
-                user.isOnline = false;
-                user.socketId = null;
+                user.isOnline = Boolean(other);
+                user.socketId = other;
                 user.lastActive = new Date();
-                activeSockets.delete(socket.userId);
             }
         }
     });
