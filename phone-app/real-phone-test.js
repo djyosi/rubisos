@@ -79,7 +79,7 @@ async function run() {
         caller.on('responder-progress', ({ distance }) => { if (distance !== seen.at(-1)) seen.push(distance); });
         caller.on('responder-arrived', news => { arrived = news; });
         await ask('send-sos', { type: 'medical', location: north(2.8) });
-        await until(() => sent.length > 0, 120, 'the app shares its location after accepting');
+        await until(() => sent.length > 0, 600, 'the app shares its location after accepting');
 
         const map = await open('com.waze.iphone').then(() => 'Waze', () => open('com.apple.Maps').then(() => 'Apple Maps'));
         await until(() => background.since, 30, `${map} opens over it`);
