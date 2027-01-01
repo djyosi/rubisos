@@ -340,6 +340,7 @@ function makeAsked({ id, name, answer, at, distance, pausedUntil }) {
         const time = new Date(pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         item.append(make('div', '', `⏸️ Gets no alerts until ${time}`));
     }
+    if (!id) return item; // they deleted their account
     const pause = make('button', 'small', pausedUntil ? 'Alert them again' : 'Pause alerts for 8 hours');
     pause.onclick = () => act('pause-helper', { helperId: id, isOn: !pausedUntil }, () => '');
     if (numbers.has(id)) {
@@ -379,7 +380,7 @@ function drawDetails() {
         const eta = hasArrived || r.saysArrived ? '' : `ETA ${r.eta}, `;
         item.append(make('strong', '', r.name), make('div', 'state', label), make('div', 'distance', distance),
             make('div', 'muted', `${eta}updated ${describeAge(r.secondsAgo, detailsAt)}`));
-        item.append(makeCall(r.phone, `📞 ${r.phone}`));
+        if (r.phone) item.append(makeCall(r.phone, `📞 ${r.phone}`)); // not after they deleted their account
         helpers.append(item);
     });
     alert.asked.forEach(person => helpers.append(makeAsked(person)));
@@ -396,7 +397,7 @@ function drawDetails() {
         make('div', `situation ${alert.situation}`, SITUATIONS[alert.situation]),
         make('h2', 'name', alert.senderName),
         make('div', '', `${describeType(alert)}, ${describeAge(alert.secondsAgo, detailsAt)}`),
-        makeCall(alert.senderPhone, `📞 Call ${alert.senderPhone}`, 'call'),
+        alert.senderPhone ? makeCall(alert.senderPhone, `📞 Call ${alert.senderPhone}`, 'call') : '',
         make('p', '', alert.description || 'No description'),
         make('div', '', alert.location.address),
         ...(alert.location.isOld ? [make('p', 'old-position', '⚠️ This position is older and may be wrong. Call to check.')] : []), map

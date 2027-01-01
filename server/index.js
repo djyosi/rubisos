@@ -9,7 +9,8 @@ const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
 const APP_NAME = require('../client/app-name');
-const { serveNamed } = require('./services/pages');
+const { serveNamed, protectPages } = require('./services/pages');
+const { deleteAccount, findReasonToStay } = require('./services/delete-account');
 const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const applePush = require('./services/apple-push');
@@ -38,6 +39,7 @@ const io = new Server(server, {
 app.set('trust proxy', 1); // the hosting provider's proxy adds the caller's address
 
 // Middleware
+app.use(protectPages);
 app.use(cors());
 // Before the JSON parser: the signature is about the exact bytes that were sent
 const whatsapp = createWhatsApp();
@@ -85,7 +87,7 @@ const APP_VERSION = process.env.APP_VERSION || readVersion();
 function readVersion() {
     const folder = path.join(__dirname, '../client');
     const hash = crypto.createHash('sha256');
-    fs.readdirSync(folder).filter(name => /\.(html|js)$/.test(name)).sort()
+    fs.readdirSync(folder).filter(name => /\.(html|js|css)$/.test(name)).sort()
         .forEach(name => hash.update(fs.readFileSync(path.join(folder, name))));
     return hash.digest('hex').slice(0, 12);
 }
@@ -324,8 +326,12 @@ function findNearby(user) {
 // The numbers on the home screen
 function describeStats(user) {
     const alerts = Array.from(inMemoryAlerts.values());
+    const nearby = findNearby(user);
     return {
-        nearbyCount: findNearby(user).length,
+        nearbyCount: nearby.length,
+        // How far, for the picture around the SOS button, but not who or where
+        nearbyKm: nearby.map(other => GeoService.describeTrip(other.currentLocation, user.currentLocation).km)
+            .sort((a, b) => a - b).slice(0, 30).map(km => Number(km.toFixed(1))),
         activeAlerts: alerts.filter(a => a.status === 'active' && canSeeAlert(a, user)).length,
         helped: alerts.filter(a => a.responders.some(r => r.phone === user.phone && r.status === 'arrived')).length
     };
@@ -822,6 +828,16 @@ app.post('/api/auth/logout', auth.requireAuth, (req, res) => {
     res.json({ success: true });
 });
 
+// For a lost or sold phone: everywhere except here
+app.post('/api/auth/logout-others', auth.requireAuth, (req, res) => {
+    const ended = auth.endOtherSessions(req.session);
+    ended.forEach(id => {
+        push.removeSession(inMemoryUsers.get(req.session.phone), id);
+        io.in(`session:${id}`).disconnectSockets(true);
+    });
+    res.json({ success: true, count: ended.length });
+});
+
 app.get('/api/push-key', (req, res) => res.json({ key: settings.get('pushKeys').publicKey }));
 
 // Everything below needs a session, and can only act for the logged-in phone
@@ -900,6 +916,18 @@ app.post('/api/users/journey-location', (req, res) => {
         shareProgress(user);
     }
     res.json({ success: true, isComing: isComing() });
+});
+
+// Forget this person
+app.delete('/api/users/me', (req, res) => {
+    const user = inMemoryUsers.get(req.session.phone);
+    const problem = user ? findReasonToStay(user, inMemoryAlerts) : 'This account does not exist';
+    if (problem) return res.status(409).json({ success: false, error: problem });
+    deleteAccount(user, { users: inMemoryUsers, alerts: inMemoryAlerts, settings, centerLog });
+    [...auth.endOtherSessions(req.session), req.session.id].forEach(id => io.in(`session:${id}`).disconnectSockets(true));
+    auth.endSession(req.session);
+    forgetLogin(req, res);
+    res.json({ success: true });
 });
 
 // Active alerts this user may see

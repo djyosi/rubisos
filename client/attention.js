@@ -194,7 +194,7 @@ function updateNotificationCard() {
     }
 
     text.textContent = message;
-    button.style.display = canAsk ? 'block' : 'none';
+    button.style.display = canAsk ? '' : 'none';
     card.style.display = message ? 'block' : 'none';
 }
 
