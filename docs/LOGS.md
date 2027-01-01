@@ -27,6 +27,8 @@ and the emergency center report about themselves. On Render: the service, then *
 - `ago`: the phone had to keep it for this long, mostly without a connection. It happened that much earlier than the
   time of the line. After a bad connection the same line can come twice.
 - `helper asked ... devices=0 appOpen=true`: only the open app could tell them.
+- `search for helpers ... tooFar=2 asleep=1`: how many people were not asked, and why. `SOS woken` and `woken=true` are
+  helpers who were asked in their sleep time; `quiet=true` means that their phone made no sound.
 - `push accepted`: Apple or Google took the message. Only `push shown` or `alert seen` means it reached the phone.
   The iPhone app does not report `push shown`.
 

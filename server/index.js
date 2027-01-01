@@ -71,10 +71,11 @@ const inMemoryAlerts = new Map();
 const sessions = new Map();
 
 // For the log: the account, or for a phone without one a name that only lasts until the server restarts
+// Seven characters: six digits would be hidden as if they were a login code.
 const WHO_KEY = crypto.randomBytes(16);
 function describeWho(phone) {
     const user = inMemoryUsers.get(phone);
-    return user ? describeId(user.id) : `new-${crypto.createHmac('sha256', WHO_KEY).update(String(phone)).digest('hex').slice(0, 6)}`;
+    return user ? describeId(user.id) : `new-${crypto.createHmac('sha256', WHO_KEY).update(String(phone)).digest('hex').slice(0, 7)}`;
 }
 
 const settings = new Map(); // 'pushKeys' -> the key pair for push messages
@@ -341,6 +342,7 @@ function startWaking(alert, isNow) {
     if (isNow) return wakeMore(alert);
     if (alert.wakeAt > Date.now()) return 0; // already planned
     alert.wakeAt = Date.now() + WIDEN_AFTER_MS;
+    log.info('🌙 waking sleeping helpers is planned', { sos: describeId(alert.alertId), inSeconds: WIDEN_AFTER_MS / 1000 });
     scheduleWaking(alert);
     return 0;
 }
