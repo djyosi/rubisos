@@ -37,7 +37,14 @@ background and the alerts are what make this one more than that.
 
 `tests/phone-app.test.js` tests the page and the server with a pretend app. On GitHub, `simulator-test.js` runs the real
 app on a simulated iPhone: it accepts an SOS, opens another app, and checks that locations keep coming and then stop.
-A simulated phone cannot be locked or drive, so try that on a real one.
+A simulated phone does not sleep like a real one. `real-phone-test.js` does the same on a real iPhone that lies still: it
+opens Waze, waits until the phone has locked, and lets the caller come closer instead. It uses a separate app, "HelpHood
+test", and a server on your Mac, so nobody is alerted. First `npm ci` here and in the folders above and `server`, then:
+
+    TEAM=<team id> MAC=<the Mac's address in your Wi-Fi> ./build-for-real-phone.sh <iPhone id>
+    node real-phone-test.js <iPhone id>
+
+`xcrun devicectl list devices` shows the iPhone's id.
 
 ## Android
 
