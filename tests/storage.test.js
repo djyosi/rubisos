@@ -167,3 +167,37 @@ test('the emergency center keeps its logins, its log and what happened to an ale
     socket.emit('open-alert', { alertId });
     assert.ok(Array.isArray((await new Promise(resolve => socket.once('details', resolve))).timeline));
 });
+
+test('an SOS that was left open while the server was off for hours wakes nobody up', async t => {
+    env.ANSWER_WITHIN_SECONDS = 4;
+    t.after(() => { delete env.ANSWER_WITHIN_SECONDS; });
+    const place = 300;
+    const sender = await login(t, '+447700100130', 'Forgot', place);
+    const token = await server.signUp('+447700100131', 'Dozer');
+    const subscribe = (owner, name) => server.request('POST', '/api/users/push-subscription', {
+        token: owner, body: { subscription: { endpoint: `https://web.push.apple.com/${name}`, keys: KEYS } }
+    });
+    await subscribe(token, 'dozer');
+    await subscribe(await sender.evaluate(() => localStorage.getItem('rubisos_token')), 'forgot');
+    const socket = io(server.url, { auth: { token }, forceNew: true });
+    await socket.timeout(3000).emitWithAck('register', { location: { lat: 51.5 + place / 111.2, lng: -0.1 } });
+    socket.disconnect();
+    await sendSOS(sender);
+    await sender.context().close();
+    await server.stopAndWait();
+    const longAgo = new Date(Date.now() - 5 * 3600000).toISOString();
+    const { rows } = await database.query(`UPDATE rubisos_records
+        SET data = jsonb_set(data, '{expiresAt}', to_jsonb($1::text))
+        WHERE kind = 'alerts' AND data->>'senderName' = 'Forgot' RETURNING id`, [longAgo]);
+    assert.equal(rows.length, 1);
+    server = await startServer(env);
+
+    const pushes = (name) => [...server.log().matchAll(/PUSH (\S+) (.*)/g)].filter(m => m[1].endsWith(`/${name}`)).map(m => JSON.parse(m[2]));
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    for (let i = 0; i < 100 && pushes('forgot').length === 0; i++) await wait(50);
+    assert.match(pushes('forgot')[0].title, /still need help/);
+    await wait(3300);
+    assert.deepEqual(pushes('dozer'), []); // the caller gets the whole time to answer
+    await wait(1500);
+    assert.deepEqual(pushes('dozer').map(p => [p.title, p.isSilent]), [['🆘 Help is still needed', true]]);
+});
