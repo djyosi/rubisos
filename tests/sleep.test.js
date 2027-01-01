@@ -101,7 +101,7 @@ test('when nobody who is awake comes, the closest sleeping people are woken, nev
 
     // Asked again, they hear nothing
     await cy.send('still-need-help', { alertId, more: true });
-    assert.equal(pushesTo('sleeper5').at(-1).isSilent, true);
+    await until(() => pushesTo('sleeper5').at(-1).isSilent === true);
     await until(() => sleepers[5].asked().at(-1).isQuiet === true);
     assert.ok(!pushesTo('dot').at(-1).isSilent);
     assert.deepEqual([never.asked(), far.asked()], [[], []]);

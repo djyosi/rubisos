@@ -556,12 +556,14 @@ function keepGoing(alert) {
     scheduleCheck(alert);
 }
 
+const answerDue = (alert) => (alert.askedCallerAt || alert.expiresAt.getTime()) + ANSWER_WITHIN_MS;
+
 function scheduleCheck(alert) {
     if (alert.status !== 'active') return;
     const { alertId, isAsking = false } = alert;
     const expiresAt = alert.expiresAt.getTime();
     // From when they were really asked, which can be late after a restart
-    const due = isAsking ? (alert.askedCallerAt || expiresAt) + ANSWER_WITHIN_MS : expiresAt;
+    const due = isAsking ? answerDue(alert) : expiresAt;
     const lateMs = Date.now() - due;
     if (lateMs > 60000) log.warn('🚨 SOS check is late, the server was not running', { sos: describeId(alertId), minutes: Math.round(lateMs / 60000) });
     setTimeout(() => {
@@ -598,7 +600,7 @@ function checkSender(alert) {
         });
         if (alert.responders.length === 0) {
             alert.wakeUntil = 1;
-            askEveryone(alert, WIDE_KM, { isQuiet: alert.isAskedLate });
+            askEveryone(alert, WIDE_KM, { isQuiet: alert.isAskedLate || isTooLate(answerDue(alert)) });
         }
     }
     keepGoing(alert);

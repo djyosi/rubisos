@@ -216,4 +216,13 @@ test('an SOS that was left open while the server was off for hours wakes nobody 
     assert.deepEqual(pushes('dozer'), []); // the caller gets the whole time to answer
     await wait(1500);
     assert.deepEqual(pushes('dozer').map(p => [p.title, p.isSilent]), [['🆘 Help is still needed', true]]);
+
+    // Also when the question was already asked before the server stopped, as the version before this one saved it
+    await server.stopAndWait();
+    await database.query(`UPDATE rubisos_records SET data = jsonb_set(data, '{expiresAt}', to_jsonb($1::text))
+        - 'askedCallerAt' - 'isAskedLate' - 'isUnanswered' || '{"isAsking": true}'
+        WHERE kind = 'alerts' AND data->>'senderName' = 'Forgot'`, [longAgo]);
+    server = await startServer(env);
+    for (let i = 0; i < 120 && pushes('dozer').length === 0; i++) await wait(50);
+    assert.deepEqual(pushes('dozer').map(p => p.isSilent), [true]);
 });
