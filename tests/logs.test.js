@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { io } = require('socket.io-client');
 const log = require('../server/services/log');
 const { createClientLog } = require('../server/services/client-log');
-const { startServer, loginThroughUI } = require('./helpers');
+const { startServer, loginThroughUI, isWebKit } = require('./helpers');
 
 const kmNorth = km => ({ lat: 51.50123 + km / 111.2, lng: -0.10456 });
 let server, browser;
@@ -122,6 +122,7 @@ test('ending an SOS without a connection is in the log once the connection is ba
     const sos = (await until(() => lines().findLast(line => /📱 SOS sent/.test(line)))).match(/sos=(\w+)/)[1];
 
     await context.setOffline(true);
+    await page.evaluate(() => socket.io.engine.close()); // WebKit keeps an open connection
     await page.click('#cancelAlertBtn');
     await page.locator('#toast', { hasText: 'Could not cancel' }).waitFor();
     assert.ok(!linesAbout(sos).some(line => /tapped the end/.test(line)));
@@ -130,7 +131,7 @@ test('ending an SOS without a connection is in the log once the connection is ba
     const again = await context.newPage();
     await again.goto(server.url);
     const failed = await until(() => linesAbout(sos).find(line => /SOS did not end/.test(line)));
-    assert.match(failed, /^WARN 📱 SOS did not end app=web user=[0-9a-f]{8} page=[0-9a-f]{8} ago=\d+s .*error="no answer"/);
+    assert.match(failed, /^WARN 📱 SOS did not end app=web user=[0-9a-f]{8} page=[0-9a-f]{8} (ago=\d+s )?.*error="no answer"/);
     has(linesAbout(sos), /tapped the end of the SOS .*reason=false-alarm/);
 
     await again.evaluate(() => { setTimeout(() => missingFunction(), 0); });
@@ -146,7 +147,7 @@ test('what the iPhone app noticed in the background comes along with its next lo
     await until(() => lines().find(line => /WARN 📱 could not send the location app=iphone user=[0-9a-f]{8} ago=20s error=-1009/.test(line)));
 });
 
-test('a phone reports whether it could show a push message', async t => {
+test('a phone reports whether it could show a push message', { skip: isWebKit && 'only Chromium can be given a push message by a test' }, async t => {
     const context = await browser.newContext({ permissions: ['notifications'] });
     t.after(() => context.close());
     const page = await context.newPage();

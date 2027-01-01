@@ -1009,12 +1009,18 @@
 
         // The phone may have dropped the connection while locked: reconnect at once, not after a timeout
         let hiddenAt = 0;
+        // They may have allowed the location in the phone's settings. An iPhone tells the page only after it starts
+        // again. An SOS that is waiting survives that.
+        const canStartAgain = () => Boolean(pendingSOS) || (Boolean(currentUser) && !document.querySelector('.alert-modal.active')
+            && document.getElementById('screen-home').classList.contains('active') && !currentAlertId);
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) lastUsedAt = Date.now();
             if (pendingSOS || currentAlertId || journey) logEvent(document.hidden ? 'left the app during an SOS' : 'back in the app during an SOS');
             if (document.hidden) {
                 hiddenAt = Date.now();
                 if (pendingSOS) sendWithoutWaiting(); // they may be locking the phone, or calling 999
+            } else if (isLocationBlocked && !currentLocation && canStartAgain()) {
+                location.reload();
             } else if (socket && currentUser && Date.now() - hiddenAt > 5000) {
                 socket.disconnect().connect();
                 getCurrentLocation(); // we may have moved since

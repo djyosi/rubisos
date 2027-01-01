@@ -2,7 +2,7 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { startServer, loginThroughUI } = require('./helpers');
+const { startServer, loginThroughUI, comeBack } = require('./helpers');
 
 const TEL_AVIV = { latitude: 32.08, longitude: 34.78 };
 const NEARBY = { latitude: 32.09, longitude: 34.78 }; // ~1.1 km north
@@ -100,6 +100,8 @@ test('an SOS works when GPS only becomes available after connecting', async () =
     const sender = await login('LateGps', null);
     await sender.context().grantPermissions(['geolocation']);
     await sender.context().setGeolocation(TEL_AVIV);
+    await Promise.all([sender.waitForEvent('load'), comeBack(sender)]);
+    await sender.locator('#connectionBar.connected').waitFor({ state: 'attached' });
     await sendSOS(sender);
     assert.equal((await activeAlertOf(sender)).location.lat, TEL_AVIV.latitude);
 });

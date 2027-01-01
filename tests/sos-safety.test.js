@@ -3,7 +3,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const { io } = require('socket.io-client');
-const { startServer, loginThroughUI } = require('./helpers');
+const { startServer, loginThroughUI, comeBack } = require('./helpers');
 
 let server, browser;
 let counter = 0;
@@ -187,6 +187,7 @@ test('without a location the SOS says what to do, survives a reload, and goes ou
     await notSent(sender, 'Turn on location');
     await sender.context().setGeolocation(at(place()));
     await sender.context().grantPermissions(['geolocation']);
+    await comeBack(sender);
     await sender.locator('#activeAlertSection').waitFor({ timeout: 12000 });
     assert.equal((await alertsOf(sender)).length, 1);
 });

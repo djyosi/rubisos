@@ -10,6 +10,7 @@ Module._load = function (name, ...rest) {
         const newContext = browser.newContext.bind(browser);
         // WebKit knows no such permission for a web page, and refuses the whole list
         browser.newContext = (options = {}) => newContext({
+            serviceWorkers: 'block', // its requests would get past the answers the tests prepare
             ...options, permissions: options.permissions?.filter(name => name === 'geolocation')
         });
         return browser;
