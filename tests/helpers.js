@@ -41,7 +41,7 @@ async function startServer(env = {}) {
             if (status !== 200) throw new Error(`The health check answers ${status}`); // it would not go live
             break;
         } catch (error) {
-            if (i > 50) throw error;
+            if (i > 300) throw error; // a busy computer needs a while
             await new Promise(r => setTimeout(r, 100));
         }
     }

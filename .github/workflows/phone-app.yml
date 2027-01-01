@@ -1,0 +1,52 @@
+name: iPhone app
+on:
+  push:
+    paths: [phone-app/**, client/phone-app.js, .github/workflows/phone-app.yml]
+  workflow_dispatch:
+concurrency:
+  group: phone-app-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --prefix phone-app
+      - name: Build the app for the simulator
+        run: npm run build:simulator --prefix phone-app
+      - name: Compile the version for real phones, without signing
+        working-directory: phone-app
+        run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build-phone CODE_SIGNING_ALLOWED=NO build | tail -5
+      - run: tar czf app.tgz -C phone-app/build/Build/Products/Debug-iphonesimulator App.app
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: app.tgz }
+
+  # On a computer of its own, as the build leaves too little memory for a simulated iPhone
+  simulator:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts && npm ci --prefix server
+      - uses: actions/download-artifact@v4
+        with: { name: app }
+      - name: Start a simulated iPhone
+        run: |
+          tar xzf app.tgz
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key) | reverse[] | .value[] | select(.name | test("^iPhone [0-9]+e?$"))][0].udid')
+          xcrun simctl boot "$id" && xcrun simctl bootstatus "$id"
+      - name: Share the location with another app open
+        timeout-minutes: 28
+        run: node phone-app/simulator-test.js App.app
+      - name: Stop the simulated iPhone
+        if: always()
+        timeout-minutes: 2
+        run: xcrun simctl shutdown all

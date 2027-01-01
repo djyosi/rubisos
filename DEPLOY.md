@@ -55,6 +55,8 @@
      created automatically. If the database cannot be reached, the server does not start.
    - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (optional): keys for push notifications. Otherwise they
      are created once and kept in the database.
+   - `APPLE_PUSH_KEY`, `APPLE_PUSH_KEY_ID`, `APPLE_TEAM_ID` (optional): alerts in the iPhone app, see
+     `phone-app/README.md`.
 
    - `OPERATOR_PHONES`, `CENTER_PASSWORD`: open the emergency center at `/center`. The first lists the
      phone numbers of the operators, separated by commas; the second is a password of at least 12

@@ -166,7 +166,8 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(error => console.error('Service worker failed:', error));
 }
 
-const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushSupported = () => Boolean(phoneApp) || ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
+const pushPermission = () => (phoneApp ? applePermission : Notification.permission);
 
 // Tells the user what is left to do before alerts can reach a closed app
 function updateNotificationCard() {
@@ -178,11 +179,13 @@ function updateNotificationCard() {
     let canAsk = false;
 
     if (pushSupported()) {
-        if (Notification.permission === 'denied') {
+        if (pushPermission() === 'denied') {
             message = `Notifications are blocked, so you will miss alerts while the app is closed. Allow them for ${APP_NAME} in your settings.`;
-        } else if (Notification.permission === 'default') {
+        } else if (pushPermission() === 'default') {
             message = 'Get alerts even when the app is closed or your phone is locked.';
             canAsk = true;
+        } else if (phoneApp && applePushFails) {
+            message = `This app cannot get alerts while it is closed yet. Keep the ${APP_NAME} icon you added from Safari too, with its notifications on.`;
         }
     } else if (isIphone && !navigator.standalone) {
         message = `To get alerts when your iPhone is locked: tap Share, then Add to Home Screen. Open ${APP_NAME} from there and log in.`;
@@ -197,7 +200,7 @@ function updateNotificationCard() {
 
 async function enableNotifications() {
     try {
-        await Notification.requestPermission(); // must come directly from the tap
+        await (phoneApp ? askApplePermission() : Notification.requestPermission()); // must come directly from the tap
         // While registering there is no account yet: openHome() subscribes once there is
         if (currentUser && await subscribeToPush()) showToast('Notifications are on', 'success');
     } catch (error) {
@@ -209,6 +212,7 @@ async function enableNotifications() {
 
 // Registers this device with the server. Resolves with true when it will receive pushes.
 async function subscribeToPush() {
+    if (phoneApp) return subscribeToApple();
     if (!pushSupported() || Notification.permission !== 'granted') return false;
     const { key } = await api('/api/push-key');
     const applicationServerKey = Uint8Array.from(

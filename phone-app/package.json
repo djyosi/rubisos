@@ -1,0 +1,21 @@
+{
+  "name": "helphood-phone-app",
+  "private": true,
+  "description": "The app for the phone: HelpHood with location in the background",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/geolocation": "^9.0.1",
+    "@capacitor/ios": "^9.2.1",
+    "@capacitor/push-notifications": "^9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  },
+  "scripts": {
+    "open": "cap sync ios && cap open ios",
+    "build:simulator": "cap sync ios && node -e \"const f='ios/App/App/capacitor.config.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f));c.server.url='http://localhost:4600';fs.writeFileSync(f,JSON.stringify(c))\" && xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build && plutil -insert NSAppTransportSecurity -json '{\"NSAllowsLocalNetworking\":true}' build/Build/Products/Debug-iphonesimulator/App.app/Info.plist"
+  }
+}
