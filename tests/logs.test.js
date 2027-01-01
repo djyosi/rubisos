@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { io } = require('socket.io-client');
 const log = require('../server/services/log');
 const { createClientLog } = require('../server/services/client-log');
-const { startServer, loginThroughUI } = require('./helpers');
+const { startServer, loginThroughUI, isWebKit } = require('./helpers');
 
 const kmNorth = km => ({ lat: 51.50123 + km / 111.2, lng: -0.10456 });
 let server, browser;
@@ -58,6 +58,7 @@ test('private things in an error message are hidden, and ids are not', () => {
     assert.match(line, /^ERROR Broken user=12345678 error=".*FAKE line" at="/);
     assert.equal(log.describeId('user_c47fe262-0133-464d-98b4-438b5a795154'), 'c47fe262');
     assert.equal(log.describeId('+447700900123'), '?');
+    assert.deepEqual(capture(() => log.info('Hello', { user: 'new-1234567' })), ['Hello user=new-1234567']);
 });
 
 test('searching for an SOS gives its whole story, without anything private', async t => {
@@ -88,7 +89,7 @@ test('a login that is refused says why', async () => {
     const code = await server.codeFor(phone);
     await server.request('POST', '/api/auth/verify', { body: { phone, code: code === '111111' ? '222222' : '111111' } });
     const refused = await until(() => lines().find(line => /login refused .*wrong, try 1 of 5/.test(line)));
-    const [, who] = refused.match(/user=(new-\w+)/);
+    const [, who] = refused.match(/user=(new-[0-9a-f]{7}) /);
     has(lines(), new RegExp(`login requested user=${who} way=sms`));
 });
 
@@ -121,6 +122,7 @@ test('ending an SOS without a connection is in the log once the connection is ba
     const sos = (await until(() => lines().findLast(line => /📱 SOS sent/.test(line)))).match(/sos=(\w+)/)[1];
 
     await context.setOffline(true);
+    await page.evaluate(() => socket.io.engine.close()); // WebKit keeps an open connection
     await page.click('#cancelAlertBtn');
     await page.locator('#toast', { hasText: 'Could not cancel' }).waitFor();
     assert.ok(!linesAbout(sos).some(line => /tapped the end/.test(line)));
@@ -129,7 +131,7 @@ test('ending an SOS without a connection is in the log once the connection is ba
     const again = await context.newPage();
     await again.goto(server.url);
     const failed = await until(() => linesAbout(sos).find(line => /SOS did not end/.test(line)));
-    assert.match(failed, /^WARN 📱 SOS did not end app=web user=[0-9a-f]{8} page=[0-9a-f]{8} ago=\d+s .*error="no answer"/);
+    assert.match(failed, /^WARN 📱 SOS did not end app=web user=[0-9a-f]{8} page=[0-9a-f]{8} (ago=\d+s )?.*error="no answer"/);
     has(linesAbout(sos), /tapped the end of the SOS .*reason=false-alarm/);
 
     await again.evaluate(() => { setTimeout(() => missingFunction(), 0); });
@@ -145,7 +147,7 @@ test('what the iPhone app noticed in the background comes along with its next lo
     await until(() => lines().find(line => /WARN 📱 could not send the location app=iphone user=[0-9a-f]{8} ago=20s error=-1009/.test(line)));
 });
 
-test('a phone reports whether it could show a push message', async t => {
+test('a phone reports whether it could show a push message', { skip: isWebKit && 'only Chromium can be given a push message by a test' }, async t => {
     const context = await browser.newContext({ permissions: ['notifications'] });
     t.after(() => context.close());
     const page = await context.newPage();

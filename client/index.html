@@ -667,6 +667,7 @@
                     socket?.emit('alert-declined', { alertId: incomingAlertData.alertId });
                 }
                 closeModal('incomingAlertModal');
+                registerWithServer(); // someone else may be waiting for an answer too
             });
 
             // An SOS that is not sent yet
@@ -805,8 +806,8 @@
                 ringPhone();
                 showToast(`🔔 ${message}. Call out or wave if you can.`, 'success', 10000);
             });
-            socket.on('journey-moved', ({ journey, message }) => {
-                setJourney(journey);
+            socket.on('journey-moved', ({ journey: moved, message }) => {
+                if (moved.alertId === respondingAlertId) setJourney(moved); // we may also be helping someone else
                 if (!message) return;
                 showToast(message, 'error', 10000);
                 addNotification({ type: 'response', title: 'New position', message, timestamp: new Date() });
@@ -1008,12 +1009,18 @@
 
         // The phone may have dropped the connection while locked: reconnect at once, not after a timeout
         let hiddenAt = 0;
+        // They may have allowed the location in the phone's settings. An iPhone tells the page only after it starts
+        // again. An SOS that is waiting survives that.
+        const canStartAgain = () => Boolean(pendingSOS) || (Boolean(currentUser) && !document.querySelector('.alert-modal.active')
+            && document.getElementById('screen-home').classList.contains('active') && !currentAlertId);
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) lastUsedAt = Date.now();
             if (pendingSOS || currentAlertId || journey) logEvent(document.hidden ? 'left the app during an SOS' : 'back in the app during an SOS');
             if (document.hidden) {
                 hiddenAt = Date.now();
                 if (pendingSOS) sendWithoutWaiting(); // they may be locking the phone, or calling 999
+            } else if (isLocationBlocked && !currentLocation && canStartAgain()) {
+                location.reload();
             } else if (socket && currentUser && Date.now() - hiddenAt > 5000) {
                 socket.disconnect().connect();
                 getCurrentLocation(); // we may have moved since
@@ -1659,6 +1666,9 @@
             hideActiveAlert();
             showWhoKnows(result.whoKnows);
             showToast(thanks, 'success');
+            // Another one can have been made on another phone
+            const left = await registerWithServer();
+            if (left?.activeAlert) showToast('You have one more SOS that is still active', 'error', 8000);
         }
 
         // Tells a helper that they are no longer needed, until they confirm it. null: nothing to tell.
@@ -1688,6 +1698,7 @@
             // Without an answer the message comes back at the next connection
             const result = await request('read-alert-over', { alertId });
             if (alertOver?.alertId === alertId) showAlertOver(result ? result.alertOver : null);
+            registerWithServer(); // we may still be on our way to someone else
         }
 
         // After our alert ended: which helpers know that they can turn back
@@ -1730,6 +1741,7 @@
                 return;
             }
             setJourney(null);
+            registerWithServer(); // we may still be helping someone else
             showToast('The alert is over. Thank you for helping!', 'success', 6000);
         }
 
@@ -1765,6 +1777,7 @@
             if (respondingAlertId === alertId) {
                 setJourney(null);
             }
+            registerWithServer(); // we may still be on our way to someone else
             showToast('They have been told you cannot come', 'success');
             return true;
         }
@@ -1853,6 +1866,7 @@
                 saveResponse(data.alertId, 'arrived');
                 showToast(`📍 You have arrived. ${data.senderName} has been told.`, 'success', 6000);
             }
+            if (data?.alertId !== respondingAlertId) closeFind(); // its map is about someone else
             journey = data;
             respondingAlertId = data ? data.alertId : null;
             shareLocationWhileComing();
@@ -2375,10 +2389,12 @@
         }
 
         // While a window is open, a keyboard or screen reader cannot reach what is behind it
+        let topModal = 2000;
         function openModal(modalId) {
             const modal = document.getElementById(modalId);
             if (modal.classList.contains('active')) return;
             modal.classList.add('active');
+            modal.style.zIndex = topModal += 1; // a new SOS must not hide behind the directions
             shieldScreens();
             modal.focus({ preventScroll: true });
         }
@@ -2390,8 +2406,9 @@
         }
 
         function shieldScreens() {
-            const isOpen = Boolean(document.querySelector('.alert-modal.active'));
-            ['screens', 'menuBtn'].forEach(id => { document.getElementById(id).inert = isOpen; });
+            const open = [...document.querySelectorAll('.alert-modal.active')].sort((a, b) => b.style.zIndex - a.style.zIndex);
+            ['screens', 'menuBtn'].forEach(id => { document.getElementById(id).inert = open.length > 0; });
+            document.querySelectorAll('.alert-modal').forEach(modal => { modal.inert = open.length > 0 && modal !== open[0]; });
         }
 
         let toastTimer = null;

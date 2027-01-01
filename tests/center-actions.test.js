@@ -386,7 +386,8 @@ const shoot = (page, name) => process.env.SCREENSHOTS && page.screenshot({ path:
 test('on screen: handle an alert, write a note, alert more helpers and end it', async t => {
     const page = await openCenter(t);
     const here = nextPlace();
-    const [sender, other] = await Promise.all([connect(t, 'Kim', here), connect(t, 'Leo', here)]);
+    // Leo has an emergency too, so only Mia can be asked
+    const [sender, other] = await Promise.all([connect(t, 'Kim', here), connect(t, 'Leo', here), connect(t, 'Mia', here)]);
     const alertId = await sos(sender, here);
     const otherId = await sos(other, here);
     const card = id => page.locator(`#alerts .alert[data-id="${id}"]`);

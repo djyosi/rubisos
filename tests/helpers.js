@@ -110,4 +110,17 @@ async function loginThroughUI(page, server, phone) {
     await page.click('#codeForm button[type=submit]');
 }
 
-module.exports = { startServer, loginThroughUI };
+// Someone who left the app, for example for the phone's settings, and returns to it
+async function comeBack(page) {
+    await page.evaluate(() => {
+        for (const isHidden of [true, false]) {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => isHidden });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }
+    }).catch(() => {}); // the page can start again at once
+}
+
+// See with-webkit.js
+const isWebKit = Boolean(require('playwright').isWebKit);
+
+module.exports = { startServer, loginThroughUI, comeBack, isWebKit };

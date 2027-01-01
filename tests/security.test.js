@@ -231,7 +231,8 @@ test('a session the server no longer knows sends you back to login', async () =>
         localStorage.setItem('rubisos_user', JSON.stringify({ name: 'Old', phone: '+972500000009' }));
         localStorage.setItem('rubisos_token', 'token_1_old');
     });
-    await page.reload();
+    // The app starts again by itself meanwhile, so WebKit may never finish loading this one
+    await page.reload({ waitUntil: 'commit' });
     await page.locator('#toast', { hasText: 'log in again' }).waitFor();
     await page.locator('#screen-login.active').waitFor();
 });

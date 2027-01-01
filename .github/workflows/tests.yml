@@ -1,0 +1,30 @@
+name: Tests
+on:
+  push:
+    paths-ignore: ['**.md', 'phone-app/**']
+  workflow_dispatch:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: chromium }
+          # The engine of every browser on an iPhone
+          - { browser: webkit, preload: tests/with-webkit.js }
+    name: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts && npm ci --prefix server
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node --test --test-concurrency=2 tests/*.test.js
+        env: { NODE_OPTIONS: "${{ matrix.preload && format('--require {0}/{1}', github.workspace, matrix.preload) || '' }}" }
