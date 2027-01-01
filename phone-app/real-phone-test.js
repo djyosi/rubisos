@@ -19,10 +19,11 @@ const LONGEST_GAP = 45; // seconds
 const wait = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
 const say = text => report(`${new Date().toLocaleTimeString('en-GB')} ${text}`);
 
+// The options go between the command, always three words, and the rest: what follows an app's id is for the app
 async function devicectl(...args) {
     const file = path.join(os.tmpdir(), `devicectl-${process.pid}-${Math.random()}.json`);
     try {
-        await promisify(execFile)('xcrun', ['devicectl', ...args, '--device', DEVICE, '--json-output', file], { timeout: 120000 });
+        await promisify(execFile)('xcrun', ['devicectl', ...args.slice(0, 3), '--device', DEVICE, '--json-output', file, ...args.slice(3)], { timeout: 120000 });
         return JSON.parse(fs.readFileSync(file, 'utf8')).result;
     } finally { fs.rmSync(file, { force: true }); }
 }
