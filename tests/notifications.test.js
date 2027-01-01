@@ -296,7 +296,8 @@ test('arriving is not confirmed when the server did not hear it', async t => {
 });
 
 test('a helper who can no longer come tells the sender, and others are asked at once', async t => {
-    const [sender, helper] = await Promise.all([login(t, 'Tia'), login(t, 'Uri')]);
+    // With fewer than 3 people close by, Vic would be asked at once
+    const [sender, helper] = await Promise.all(['Tia', 'Uri', 'Una', 'Ugo'].map(name => login(t, name)));
     const further = await login(t, 'Vic', { latitude: 51.518, longitude: -0.1 }); // 2 km away
     const endpoint = 'https://web.push.apple.com/tia';
     await subscribe(sender.token, endpoint);
