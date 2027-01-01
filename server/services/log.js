@@ -35,7 +35,7 @@ const write = (method, level, event, fields) => console[method](`${level}${event
 const info = (event, fields = {}) => write('log', '', event, fields);
 const warn = (event, fields = {}) => write('warn', 'WARN ', event, fields);
 
-// The first lines of the stack tell where it went wrong
+// Something failed that others depend on. The first lines of the stack tell where it went wrong
 function error(event, problem, fields = {}) {
     const stack = (problem?.stack || '').split('\n').filter(line => /^\s+at /.test(line)).slice(0, 4)
         .map(line => line.trim().replace(/^at /, '').replace(/\/\S*\/(?=(?:server|node_modules)\/)/, '')).join(' < ');

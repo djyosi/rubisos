@@ -63,8 +63,9 @@ function pushTo(user, message) {
             log.info('📲 push accepted', { ...about, to, ms: Date.now() - startedAt });
         } catch (error) {
             const isGone = Boolean(error.isGone) || error.statusCode === 404 || error.statusCode === 410;
-            log.error('📲 push failed', error, { ...about, to, status: error.statusCode, reason: error.body, isGone });
+            if (!isGone) log.error('📲 push failed', error, { ...about, to, status: error.statusCode, reason: error.body });
             if (isGone) {
+                log.warn('📲 push failed, device removed', { ...about, to, why: 'the app or its permission is gone' });
                 user.pushDevices = user.pushDevices.filter(d => d !== device);
             }
         }

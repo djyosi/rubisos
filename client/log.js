@@ -76,7 +76,10 @@ const { logEvent, logProblem, sendLog, closeLog, shortId } = (() => {
     }
 
     // ---------- Errors nobody expected ----------
-    const describeError = (error) => ({ error: String(error?.message || error).slice(0, 200), code: error?.code });
+    // Some errors of the phone, such as those about the location, have only a code
+    const describeError = (error) => ({
+        error: String(error?.message || (error?.code ? error.constructor.name : error)).slice(0, 200), code: error?.code
+    });
     const describePlace = (text = '') => [...text.matchAll(/([\w.-]*:\d+:\d+)/g)].slice(0, 3).map(match => match[1]).join(' < ');
 
     window.addEventListener('error', ({ message, error, filename = '', lineno, colno }) => {
