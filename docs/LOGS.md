@@ -12,6 +12,7 @@ and the emergency center report about themselves. On Render: the service, then *
 | Why did someone not hear an alert? | `sos=...`, then their `user=...` | `helper asked` or the reasons in `search for helpers`, then `push accepted` or `push failed`, `push shown`, `alert seen`, `Siren: BLOCKED` |
 | Why did an SOS not go out, or not end? | `SOS not sent yet`, `SOS did not end` | `error=`, and whether the phone was `connected` |
 | Why can someone not log in? | `login` | `login refused why=...` |
+| Why was someone not asked? | `search for helpers` | `notAdult` did not confirm to be 18 or older, `blocked` by the center, `apart` after a report |
 | Is something broken? | `ERROR` or `WARN` | `at=` is the place in the code |
 | Was the server asleep or restarted? | `server started` | `SOS still open`, and `SOS check is late` |
 

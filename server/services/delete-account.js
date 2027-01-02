@@ -52,7 +52,7 @@ function deleteAccount(user, { users, alerts, settings, centerLog }) {
     const mention = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu');
     centerLog.forEach(entry => {
         if (own.has(entry.alertId)) entry.subject = NAME;
-        entry.action = entry.action.replace(/(?<=the number of |paused alerts for |the pause of |looked up |mode on for ).*/, text => text.replace(mention, NAME));
+        entry.action = entry.action.replace(/(?<=the number of |paused alerts for |the pause of |looked up |mode on for |blocked |the report about ).*/, text => text.replace(mention, NAME));
     });
 
     const testMode = settings.get('testMode');

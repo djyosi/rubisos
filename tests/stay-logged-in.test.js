@@ -73,6 +73,7 @@ test('someone who closes the app before finishing registration goes on without a
     await page.locator('#screen-register.active').waitFor();
     assert.equal(await page.inputValue('#regPhone'), page.phone);
     await page.fill('#regName', 'Eve');
+    await page.check('[name=isAdult][value=yes]');
     await page.click('#registerForm button[type=submit]');
     await page.locator('#screen-home.active', { hasText: 'Eve' }).waitFor();
     assert.equal(codesSent(page.phone), 1);
