@@ -98,6 +98,7 @@ async function takePictures(browser, server, name, viewport) {
     await helper.locator('#navigationModal').waitFor();
     await save(helper, 'journey');
     await helper.evaluate(() => { closeModal('navigationModal'); navigateTo('settings'); });
+    await helper.addStyleTag({ content: '#screen-settings { padding-bottom: 300px; }' }); // room to scroll to the sleep time
     await helper.check('#sleepOn');
     await helper.evaluate(() => { document.getElementById('sleepSettings').scrollIntoView(); window.scrollBy(0, -24); });
     await save(helper, 'settings');
