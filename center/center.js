@@ -21,6 +21,7 @@ const EVENTS = {
     coming: e => `${e.name} is coming`,
     located: (e, name) => `The position of ${name} was corrected`,
     withdrew: e => `${e.name} can no longer come`,
+    removed: e => `${e.name} was taken out of this alert, after a report or a block`,
     nearby: e => `${e.name} is nearby`,
     'says-arrived': e => `${e.name} says they have arrived, not confirmed by location (${e.distance === 'Unknown' ? 'distance unknown' : `${e.distance} away`})`,
     arrived: (e, name) => `${e.name} has arrived${{ location: ', confirmed by location', caller: `, confirmed by ${name}` }[e.by] || ''}`,
@@ -123,6 +124,7 @@ function showLogin() {
     clearActions();
     closeStatistics();
     closeTestMode();
+    closeReports();
     $('actions').hidden = true;
     [$('alerts'), $('recent'), $('summary'), $('history'), $('logEntries')].forEach(element => element.replaceChildren());
     $('log').close();
@@ -514,6 +516,7 @@ function openDesk() {
         drawLists();
         drawMap();
         drawTestMode();
+        drawReportCount();
         checkSound();
     });
     socket.on('details', data => {

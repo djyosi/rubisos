@@ -37,6 +37,7 @@
             <span id="counts"></span>
             <button id="sound" hidden>🔇 Sound is off. Click to turn it on</button>
             <button id="showStatistics">Statistics</button>
+            <button id="showReports">Reports</button>
             <button id="showTest">Test mode</button>
             <button id="showLog">Who looked</button>
             <button id="logout">Log out</button>
@@ -131,6 +132,25 @@
         </div>
     </dialog>
 
+    <dialog id="reports">
+        <h2>Reports about people</h2>
+        <ul id="reportList"></ul>
+        <h2>Blocked people</h2>
+        <p class="muted">They cannot send an SOS or help others. They are told so, and to call the emergency services.</p>
+        <ul id="blockedList"></ul>
+        <form id="blockForm">
+            <label for="blockPhone">Block someone by phone number</label>
+            <input id="blockPhone" type="tel" placeholder="+447700900123" required>
+            <label for="blockWhy">Reason, only for the center</label>
+            <div class="row">
+                <input id="blockWhy" maxlength="500" required>
+                <button class="danger">Block…</button>
+            </div>
+        </form>
+        <p id="reportsResult" role="status"></p>
+        <form method="dialog"><button>Close</button></form>
+    </dialog>
+
     <dialog id="log">
         <h2>Who looked</h2>
         <ul id="logEntries"></ul>
@@ -142,8 +162,10 @@
     <script src="/center/leaflet/leaflet.js"></script>
     <script src="/app-name.js"></script>
     <script src="/alert-types.js"></script>
+    <script src="/report-reasons.js"></script>
     <script src="/center/statistics.js"></script>
     <script src="/center/test-mode.js"></script>
+    <script src="/center/reports.js"></script>
     <script src="/center/center.js"></script>
 </body>
 </html>

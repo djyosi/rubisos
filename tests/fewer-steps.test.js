@@ -151,6 +151,7 @@ test('a name is enough to register', async t => {
     await page.locator('#screen-register.active').waitFor();
     assert.equal(await page.locator('#regDOB').isVisible(), false);
     await page.fill('#regName', 'Quick');
+    await page.check('[name=isAdult][value=yes]');
     await page.click('#registerForm button[type=submit]');
     await page.locator('#screen-home.active').waitFor();
     await page.reload();

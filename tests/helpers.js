@@ -86,7 +86,7 @@ async function startServer(env = {}) {
     async function signUp(phone, name) {
         const token = await verifyPhone(phone);
         await request('POST', '/api/users/register', {
-            token, body: { name, dateOfBirth: '1990-01-01', homeAddress: { street: 'Secret St 1' } }
+            token, body: { name, isAdult: true, dateOfBirth: '1990-01-01', homeAddress: { street: 'Secret St 1' } }
         });
         return token;
     }

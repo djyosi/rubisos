@@ -78,7 +78,9 @@ function renderLiveAlerts() {
                 ${answer ? `<strong style="display: block; margin-top: 6px;">${answer}</strong>` : ''}
             </button>
         `;
-    }).join('') || describeEmpty('No active alerts near you', 'When someone nearby needs help, you see it here and your phone rings.');
+    }).join('') || (currentUser?.mayHelp === false
+        ? describeEmpty('Only helpers see alerts', 'You can become one in Settings, if you are 18 or older.')
+        : describeEmpty('No active alerts near you', 'When someone nearby needs help, you see it here and your phone rings.'));
 }
 
 // One alert looks the same everywhere: the request, or the directions once we are helping
