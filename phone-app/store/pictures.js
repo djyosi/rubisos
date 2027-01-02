@@ -99,7 +99,7 @@ async function takePictures(browser, server, name, viewport) {
     await save(helper, 'journey');
     await helper.evaluate(() => { closeModal('navigationModal'); navigateTo('settings'); });
     await helper.check('#sleepOn');
-    await helper.evaluate(() => { document.getElementById('sleepSettings').scrollIntoView({ block: 'center' }); });
+    await helper.evaluate(() => { document.getElementById('sleepSettings').scrollIntoView(); window.scrollBy(0, -24); });
     await save(helper, 'settings');
     await helper.evaluate(() => { navigateTo('profile'); document.getElementById('profileBloodType').scrollIntoView(); window.scrollBy(0, -70); });
     await save(helper, 'profile');
