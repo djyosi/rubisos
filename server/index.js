@@ -29,6 +29,7 @@ const fs = require('fs');
 const createAccountRoutes = require('./routes/account');
 const createCenter = require('./center');
 const { createTestMode } = require('./center-test-mode');
+const { createDemoGate } = require('./demo/gate');
 
 const { describeId } = log;
 const app = express();
@@ -62,6 +63,10 @@ app.use('/api', (req, res, next) => {
 const whatsapp = createWhatsApp();
 app.use('/api/whatsapp/webhook', whatsapp.createWebhook(message => answerLogin(message)));
 app.use(express.json({ limit: '10mb' }));
+// Apple's reviewer: before everything that knows real people
+const demo = createDemoGate({ readToken });
+app.use(demo.middleware);
+server.on('upgrade', demo.upgrade);
 app.use(serveNamed(path.join(__dirname, '../client')));
 app.use(express.static(path.join(__dirname, '../client')));
 app.use('/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/dist')));
@@ -1734,11 +1739,11 @@ async function start() {
     else if (!settings.has('pushKeys')) settings.set('pushKeys', push.createKeys());
     push.useKeys(settings.get('pushKeys'));
 
-    server.listen(PORT, () => {
+    server.listen(PORT, process.env.HOST, () => {
         const open = Array.from(inMemoryAlerts.values()).filter(a => a.status === 'active');
         log.info('🆘 server started', {
             app: APP_NAME, port: Number(PORT), version: APP_VERSION, commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7),
-            storage: process.env.DATABASE_URL ? 'database' : 'memory', iphonePush: applePush.isReady(), openSOS: open.length
+            storage: process.env.DATABASE_URL ? 'database' : 'memory', iphonePush: applePush.isReady(), demoLogin: demo.isOn, openSOS: open.length
         });
         open.forEach(alert => log.info('🚨 SOS still open', {
             sos: describeId(alert.alertId), user: describeId(alert.senderId), minutes: Math.round((Date.now() - alert.createdAt) / 60000),
@@ -1762,3 +1767,5 @@ process.on('SIGTERM', async () => {
     await storage.stop();
     process.exit(0);
 });
+
+module.exports = { server, users: inMemoryUsers, auth }; // for demo/world.js only

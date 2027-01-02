@@ -19,6 +19,7 @@
     <script src="phone-app.js"></script>
     <script src="attention.js"></script>
     <script src="find-caller.js"></script>
+    <script src="demo.js"></script>
 </head>
 <body class="is-guest">
     <svg style="display: none;">
@@ -275,6 +276,10 @@
                 <button onclick="navigateTo('alerts')"><span class="stat-value" id="statResponded">0</span> helped by you</button>
             </div>
             <button class="btn btn-plain" id="homeTestSirenBtn" onclick="testSiren()">Test the siren</button>
+            <div class="stat-card" id="demoCard" style="display: none;">
+                <p><strong>Demo account.</strong> The neighbours here are simulated. Nothing you do reaches a real person.</p>
+                <button class="btn btn-secondary" id="practiceBtn" onclick="askPracticeSOS()" style="margin-top: 12px;">Get a neighbour's SOS</button>
+            </div>
         </div>
     </div>
 
@@ -706,7 +711,7 @@
         // Connect to Socket.io
         function connectSocket() {
             showConnection(false);
-            socket = io(API_URL, { auth: { token: localStorage.getItem('rubisos_token') } });
+            socket = io(API_URL, describeConnection());
 
             socket.on('connect_error', (error) => {
                 logProblem('cannot connect', { error: error.message });
@@ -2430,6 +2435,7 @@
         }
 
         function updateUserDisplay() {
+            showDemoCard();
             updateSoundHint();
             updateNotificationCard();
             setCallButtons();
