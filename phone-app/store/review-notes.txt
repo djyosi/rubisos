@@ -1,0 +1,30 @@
+WHAT HELPHOOD IS
+A community app. Neighbours ask each other for a hand, and volunteers nearby can say "I'm coming". It is not an emergency service and does not provide, dispatch or contact one. It says so on registration, in the store text and under "Privacy and safety", and shows a button to call the local emergency number. Location is used to find neighbours who are close and to show the person who asked how far their helper is (5.1.5).
+
+It is not for reporting crime (1.7). There is no type of request for a crime, only "Feeling unsafe". Nothing is sent to or recorded for the police, and nothing about other people is published. For anything dangerous, the app tells people to call the police and to keep away.
+
+DEMO LOGIN
+1. Phone number: +447700900900, then "Get a login code". You do not receive a message.
+2. Enter the 6-digit code from the password field above.
+3. Allow location. After a few seconds simulated neighbours appear around you, wherever you are.
+The demo account runs the same app on a separate server. No real person is alerted. Every login starts a new account, so you can also try deleting it. If the app asks you to log in again, use the same code.
+
+ASK FOR HELP
+Tap SOS, choose "Medical" and send. Sam Okafor says he is coming after about 5 seconds, comes closer, and arrives about a minute later. Then tap "I'm safe now".
+
+HELP A NEIGHBOUR, AND BACKGROUND LOCATION
+1. On the home screen, below the SOS button, tap "Get a neighbour's SOS". It arrives after 5 seconds. You can lock the phone to see the notification.
+2. Tap "I'm coming". The app now shares your location with the person you help until you arrive, also with the phone locked or a maps app open. iOS shows that location is in use. This is the only use of background location (2.5.4). It needs "While Using the App" only, and stops when you arrive, when you cancel, or when the request ends.
+3. Tap "I've arrived". The simulated neighbour confirms it after a few seconds, as you are not really there, and ends the request a minute later.
+
+WHY IT IS AN APP AND NOT A WEBSITE (4.2)
+Location sharing with the phone locked while someone is on the way (own native code, CLBackgroundActivitySession), which a website cannot do, and alerts through Apple Push Notification service.
+
+SAFETY OF PEOPLE (1.2)
+People do not see who their neighbours are. Names are shared only when somebody asks for help or comes to help. Only people who say they are 18 or older are asked to help. Menu > History > "Report a problem" reports a person. Unless you untick it, the two of you are then kept apart: neither gets the other's requests. Our team reads the reports and can block someone from the service. What you report in the demo stays in the demo.
+
+OUR TEAM
+A small team can see open requests, to support people and act on misuse. It does not dispatch anyone. The app says that the team may not be watching.
+
+DELETE THE ACCOUNT (5.1.1)
+Menu > Settings > Delete my account.

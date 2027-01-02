@@ -9,6 +9,7 @@ const log = require('./services/log');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
+const { currentType, typesOf } = require('./services/types');
 const APP_NAME = require('../client/app-name');
 const { serveNamed, protectPages } = require('./services/pages');
 const { deleteAccount, findReasonToStay } = require('./services/delete-account');
@@ -16,7 +17,8 @@ const { createStorage } = require('./services/storage');
 const push = require('./services/push');
 const applePush = require('./services/apple-push');
 const { createClientLog } = require('./services/client-log');
-const { isAvailable, isPaused } = require('./services/availability');
+const { isAvailable, isPaused, isBlocked, isUnderage, mayHelp } = require('./services/availability');
+const { createModeration, areApart } = require('./services/moderation');
 const { isTimeZone, sleepOf, isAsleep, canWake } = require('./services/sleep');
 const { checkArrival, NEARBY_KM } = require('./services/arrival');
 const { findAddress } = require('./services/geocoding');
@@ -29,6 +31,7 @@ const fs = require('fs');
 const createAccountRoutes = require('./routes/account');
 const createCenter = require('./center');
 const { createTestMode } = require('./center-test-mode');
+const { createDemoGate } = require('./demo/gate');
 
 const { describeId } = log;
 const app = express();
@@ -62,6 +65,10 @@ app.use('/api', (req, res, next) => {
 const whatsapp = createWhatsApp();
 app.use('/api/whatsapp/webhook', whatsapp.createWebhook(message => answerLogin(message)));
 app.use(express.json({ limit: '10mb' }));
+// Apple's reviewer: before everything that knows real people
+const demo = createDemoGate({ readToken });
+app.use(demo.middleware);
+server.on('upgrade', demo.upgrade);
 app.use(serveNamed(path.join(__dirname, '../client')));
 app.use(express.static(path.join(__dirname, '../client')));
 app.use('/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/dist')));
@@ -82,11 +89,13 @@ const settings = new Map(); // 'pushKeys' -> the key pair for push messages
 
 const testMode = createTestMode({ settings, users: inMemoryUsers });
 
+const reports = new Map(); // what users say about each other
+const blockedNumbers = new Map(); // blocked people who deleted their account, see services/moderation.js
 const centerSessions = new Map(); // logins of the emergency center's operators
 const centerLog = new Map(); // who logged in there, and who opened which alert
 
 const storage = createStorage({
-    users: inMemoryUsers, alerts: inMemoryAlerts, sessions, settings, centerSessions, centerLog
+    users: inMemoryUsers, alerts: inMemoryAlerts, sessions, settings, centerSessions, centerLog, reports, blockedNumbers
 }, {
     onLoad(kind, value) {
         if (kind === 'users') Object.assign(value, { isOnline: false, socketId: null });
@@ -145,10 +154,15 @@ function describeUser(user) {
         medicalNotes: user.medicalNotes || '',
         emergencyContact: user.emergencyContact || { name: '', phone: '' },
         canReceiveAlerts: isAvailable(user),
+        isAdult: user.isAdult ?? null, // null: not answered yet
+        isUnderage: isUnderage(user),
+        mayHelp: mayHelp(user),
+        isBlocked: isBlocked(user),
+        apart: (user.apart || []).map(moderation.findById).filter(Boolean).map(({ id, name }) => ({ id, name })),
         pausedUntil: isPaused(user) ? user.pausedUntil : null,
         sleep: sleepOf(user),
         pushEnabled: user.pushEnabled !== false,
-        alertTypes: user.alertTypes || Object.keys(ALERT_TYPES),
+        alertTypes: typesOf(user),
         shareMedical: Boolean(user.shareMedical),
         age: user.dateOfBirth ? Math.floor((new Date() - user.dateOfBirth) / 31536000000) : null
     };
@@ -275,14 +289,23 @@ function record(alert, type, details = {}, person = undefined) {
 const needsHelp = (phone) => Array.from(inMemoryAlerts.values())
     .some(a => a.status === 'active' && a.senderPhone === phone && !a.isUnanswered);
 
+// One of them reported the other, and asked not to meet again
+function isApartFromSender(alert, user) {
+    const sender = inMemoryUsers.get(alert.senderPhone);
+    return Boolean(sender) && areApart(sender, user);
+}
+
 // Why an SOS cannot go to this person now, or null. Says nothing about how far they are, or whether they sleep.
 function findProblem(alert, user) {
     if (user.phone === alert.senderPhone || alert.recipients.some(r => r.phone === user.phone)) return 'asked';
     if (needsHelp(user.phone)) return 'needsHelp';
+    if (isBlocked(user)) return 'blocked';
+    if (!mayHelp(user)) return 'notAdult';
+    if (isApartFromSender(alert, user)) return 'apart';
     if (!user.isOnline && !push.canPush(user)) return 'offline';
     if (!isAvailable(user)) return isPaused(user) ? 'paused' : 'switchedOff';
     if (alert.testers && !alert.testers.includes(user.phone)) return 'notTester';
-    if (user.alertTypes && !user.alertTypes.includes(alert.type)) return 'otherTypes';
+    if (!typesOf(user).includes(currentType(alert.type))) return 'otherTypes';
     return null;
 }
 const canAsk = (alert, user) => findProblem(alert, user) === null;
@@ -696,8 +719,10 @@ function endAlert(alert, end) {
 // Alerts are visible to the sender, to everyone alerted, and to users within the distance it has reached
 function canSeeAlert(alert, user) {
     if (!user) return false;
-    const involved = [...alert.recipients, ...alert.responders].some(p => p.phone === user.phone);
-    if (alert.senderPhone === user.phone || involved) return true;
+    if (alert.senderPhone === user.phone) return true;
+    if (alert.responders.some(r => r.phone === user.phone)) return true;
+    if (!mayHelp(user) || isApartFromSender(alert, user)) return false;
+    if (alert.recipients.some(r => r.phone === user.phone)) return true;
     if (alert.testers && !alert.testers.includes(user.phone)) return false;
     const { km } = GeoService.describeTrip(user.currentLocation, alert.location);
     return km !== null && km <= alert.radiusKm;
@@ -706,8 +731,50 @@ function canSeeAlert(alert, user) {
 // Sends an event to everyone who was alerted, not only those who answered
 function notifyHelpers(alert, event, payload) {
     const phones = new Set([...alert.recipients, ...alert.responders].map(p => p.phone));
-    phones.forEach(phone => emitTo(phone, event, payload));
+    phones.forEach(phone => { if (canSeeAlert(alert, inMemoryUsers.get(phone))) emitTo(phone, event, payload); });
 }
+
+// This person no longer helps with the alert. Tells the caller, and asks others when nobody is left.
+function removeResponder(alert, responder, type, news) {
+    const { alertId } = alert;
+    alert.responders = alert.responders.filter(r => r !== responder);
+    alert.withdrawn.push(responder.phone);
+    record(alert, type, { name: responder.name }, responder.userId);
+
+    const remaining = alert.responders.length;
+    // Time was lost, so ask everyone in the wider area now
+    let added = 0;
+    if (remaining === 0) {
+        alert.wakeUntil = 1;
+        added = alert.toldEnough ? askEveryone(alert) : alertHelpers(alert, WIDE_KM);
+        if (!alert.toldEnough) added += startWaking(alert, added === 0);
+    }
+    const there = alert.responders.filter(r => r.status === 'arrived').map(r => r.name);
+    const people = (count) => `${count} ${count === 1 ? 'helper' : 'helpers'}`;
+    let message = `${news} `;
+    if (there.length > 0) message += `${there.join(' and ')} ${there.length === 1 ? 'is' : 'are'} with you.`;
+    else if (remaining > 0) message += `${people(remaining)} ${remaining === 1 ? 'is' : 'are'} still coming.`;
+    else if (added > 0) message += `Nobody else is coming yet: ${added} more ${added === 1 ? 'helper' : 'helpers'} alerted.`;
+    else message += 'Nobody else is coming yet. Call emergency services.';
+
+    emitTo(alert.senderPhone, 'responder-withdrew', { alertId, responderPhone: responder.phone, message });
+    pushToCaller(alert, { title: '⚠️ A helper can no longer come', body: message });
+    updateSender(alert);
+}
+
+// Someone who was blocked, or whom the caller reported, is sent away without saying why
+function dropHelper(alert, user) {
+    const responder = alert.responders.find(r => r.phone === user.phone);
+    if (!responder) return;
+    removeResponder(alert, responder, 'removed', `${responder.name} no longer helps with your SOS.`);
+    const news = { title: 'You are no longer needed here', message: 'Please do not go there. Thank you for your help.' };
+    emitTo(user.phone, 'alert-over', { alertId: alert.alertId, ...news });
+    push.pushTo(user, { title: news.title, body: news.message, alertId: alert.alertId });
+}
+
+const moderation = createModeration({
+    users: inMemoryUsers, alerts: inMemoryAlerts, reports, blockedNumbers, settings, cleanText, dropHelper
+});
 
 // What the sender sees about someone who is helping
 function describeResponder(responder) {
@@ -1008,6 +1075,14 @@ app.post('/api/users/register', (req, res) => {
     if (birthDate && !(birthDate < new Date())) { // also when it is no date at all
         return res.status(400).json({ success: false, error: 'This date of birth is not valid' });
     }
+    const isAdult = typeof req.body?.isAdult === 'boolean' ? req.body.isAdult : undefined;
+    if (isAdult && isUnderage({ dateOfBirth: birthDate })) {
+        return res.status(400).json({ success: false, error: 'Your date of birth says that you are under 18. You can still ask for help: choose "No"' });
+    }
+    if (moderation.isNumberBlocked(phone)) {
+        log.warn('👤 account refused', { user: describeWho(phone), why: 'blocked' });
+        return res.status(403).json({ success: false, error: 'This number is blocked. In danger, call the emergency services' });
+    }
     if (inMemoryUsers.has(phone)) {
         return res.status(409).json({ success: false, error: 'This phone already has an account' });
     }
@@ -1025,6 +1100,7 @@ app.post('/api/users/register', (req, res) => {
             coordinates: cleanLocation(homeAddress?.coordinates)
         },
         bloodType: cleanText(bloodType, 3),
+        ...(isAdult !== undefined && { isAdult, answeredAgeAt: Date.now() }),
         isOnline: false,
         canReceiveAlerts: true,
         alertsSent: 0,
@@ -1083,6 +1159,7 @@ app.delete('/api/users/me', (req, res) => {
     const problem = user ? findReasonToStay(user, inMemoryAlerts) : 'This account does not exist';
     if (problem) return res.status(409).json({ success: false, error: problem });
     log.info('👋 account deleted', { user: describeWho(user.phone) });
+    moderation.forget(user);
     deleteAccount(user, { users: inMemoryUsers, alerts: inMemoryAlerts, settings, centerLog });
     [...auth.endOtherSessions(req.session), req.session.id].forEach(id => io.in(`session:${id}`).disconnectSockets(true));
     auth.endSession(req.session);
@@ -1101,13 +1178,14 @@ app.get('/api/alerts/all-active', (req, res) => {
 });
 
 // Other routes
-const account = createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAlerts, describeUser, findNearby, countNearby, cleanText });
+const account = createAccountRoutes({ users: inMemoryUsers, alerts: inMemoryAlerts, describeUser, findNearby, countNearby, cleanText, moderation });
 app.use('/api/users', account.users);
 app.use('/api/alerts', account.alerts);
 
 createCenter({
     app, io, auth, users: inMemoryUsers, alerts: inMemoryAlerts, sessions: centerSessions, log: centerLog,
-    endAlert, askForMore, updateSender, pushToCaller, cleanText, describeStage, testMode
+    endAlert, askForMore, updateSender, pushToCaller, cleanText, describeStage, testMode, reports, blockedNumbers, moderation,
+    tellAccountChanged: ({ phone }) => emitTo(phone, 'account-changed')
 });
 
 // ============ SOCKET.IO ============
@@ -1230,6 +1308,11 @@ io.on('connection', (socket) => {
                 return;
             }
 
+            if (isBlocked(sender)) {
+                reply(ack, 'alert-error', { success: false, error: 'This account is blocked' });
+                return;
+            }
+
             const location = cleanLocation(data?.location);
             if (!location) {
                 reply(ack, 'alert-error', { success: false, error: 'Your location is not valid' });
@@ -1252,7 +1335,7 @@ io.on('connection', (socket) => {
                 return;
             }
 
-            const type = Object.hasOwn(ALERT_TYPES, data.type) ? data.type : 'other';
+            const type = Object.hasOwn(ALERT_TYPES, data.type) ? currentType(data.type) : 'other';
             const alertId = crypto.randomUUID();
             const alert = {
                 alertId,
@@ -1441,30 +1524,7 @@ io.on('connection', (socket) => {
                 return;
             }
 
-            alert.responders = alert.responders.filter(r => r !== responder);
-            alert.withdrawn.push(responder.phone);
-            record(alert, 'withdrew', { name: responder.name }, responder.userId);
-
-            const remaining = alert.responders.length;
-            // Time was lost, so ask everyone in the wider area now
-            let added = 0;
-            if (remaining === 0) {
-                alert.wakeUntil = 1;
-                added = alert.toldEnough ? askEveryone(alert) : alertHelpers(alert, WIDE_KM);
-                if (!alert.toldEnough) added += startWaking(alert, added === 0);
-            }
-            const there = alert.responders.filter(r => r.status === 'arrived').map(r => r.name);
-            const people = (count) => `${count} ${count === 1 ? 'helper' : 'helpers'}`;
-            let message = `${responder.name} can no longer come. `;
-            if (there.length > 0) message += `${there.join(' and ')} ${there.length === 1 ? 'is' : 'are'} with you.`;
-            else if (remaining > 0) message += `${people(remaining)} ${remaining === 1 ? 'is' : 'are'} still coming.`;
-            else if (added > 0) message += `Nobody else is coming yet: ${added} more ${added === 1 ? 'helper' : 'helpers'} alerted.`;
-            else message += 'Nobody else is coming yet. Call emergency services.';
-
-            emitTo(alert.senderPhone, 'responder-withdrew', { alertId, responderPhone: responder.phone, message });
-            pushToCaller(alert, { title: '⚠️ A helper can no longer come', body: message });
-
-            updateSender(alert);
+            removeResponder(alert, responder, 'withdrew', `${responder.name} can no longer come.`);
             reply(ack, 'response-withdrawn', { success: true, alertId });
         } catch (error) {
             log.error('Withdraw error', error, { user: describeId(socket.userId) });
@@ -1608,6 +1668,10 @@ io.on('connection', (socket) => {
         try {
             const alert = findOwnAlert(data, ack, a => a.endedBy);
             if (!alert) return;
+            if (isBlocked(inMemoryUsers.get(socket.userPhone))) {
+                reply(ack, 'alert-error', { success: false, error: 'This account is blocked' });
+                return;
+            }
             alert.status = 'active';
             alert.endedBy = null;
             alert.end = null;
@@ -1734,11 +1798,11 @@ async function start() {
     else if (!settings.has('pushKeys')) settings.set('pushKeys', push.createKeys());
     push.useKeys(settings.get('pushKeys'));
 
-    server.listen(PORT, () => {
+    server.listen(PORT, process.env.HOST, () => {
         const open = Array.from(inMemoryAlerts.values()).filter(a => a.status === 'active');
         log.info('🆘 server started', {
             app: APP_NAME, port: Number(PORT), version: APP_VERSION, commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7),
-            storage: process.env.DATABASE_URL ? 'database' : 'memory', iphonePush: applePush.isReady(), openSOS: open.length
+            storage: process.env.DATABASE_URL ? 'database' : 'memory', iphonePush: applePush.isReady(), demoLogin: demo.isOn, openSOS: open.length
         });
         open.forEach(alert => log.info('🚨 SOS still open', {
             sos: describeId(alert.alertId), user: describeId(alert.senderId), minutes: Math.round((Date.now() - alert.createdAt) / 60000),
@@ -1762,3 +1826,5 @@ process.on('SIGTERM', async () => {
     await storage.stop();
     process.exit(0);
 });
+
+module.exports = { server, users: inMemoryUsers, auth }; // for demo/world.js only

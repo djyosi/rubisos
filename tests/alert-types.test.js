@@ -6,8 +6,8 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { startServer, loginThroughUI } = require('./helpers');
 
-const LABELS = ['Medical', 'Fire', 'Car accident', 'Violence or threat', 'Break-in', 'Feeling unsafe', 'Other'];
-const DANGEROUS = ['Violence or threat', 'Break-in'];
+const LABELS = ['Medical', 'Fire', 'Car accident', 'Feeling unsafe', 'Other'];
+const DANGEROUS = ['Feeling unsafe'];
 let server, browser;
 let counter = 0;
 
@@ -63,6 +63,21 @@ test('every type reaches the helper by name, with a warning where helping is dan
     }
 });
 
+test('the joined types still work for apps and choices from before', async t => {
+    const phone = '+447700299999';
+    const token = await server.signUp(phone, 'Old');
+    const choose = alertTypes => server.request('PATCH', '/api/users/settings', { token, body: { alertTypes } });
+    assert.deepEqual((await choose(['fire', 'violence'])).data.user.alertTypes, ['fire', 'unsafe']);
+    assert.deepEqual((await choose(['fire', 'unsafe'])).data.user.alertTypes, ['fire', 'unsafe']);
+    assert.deepEqual((await choose(['fire'])).data.user.alertTypes, ['fire']);
+
+    const [sender, helper] = await Promise.all([login(t, 'Kim'), login(t, 'Lou')]);
+    await sender.evaluate(() => request('send-sos', { type: 'break-in', location: { lat: 51.5, lng: -0.1 } }));
+    await helper.locator('#incomingAlertModal.active #alertType', { hasText: 'Feeling unsafe' }).waitFor();
+    assert.ok(await helper.locator('#alertWarning').isVisible());
+    await sender.evaluate(() => request('cancel-alert', { alertId: currentAlertId, reason: 'safe' }));
+});
+
 test('the helper sees the details the sender typed, as plain text', async t => {
     const [sender, helper] = await Promise.all([login(t, 'Cat'), login(t, 'Dov')]);
     await sender.click('#sosBtn', { force: true });
@@ -111,7 +126,7 @@ test('nothing looks chosen until a type is tapped', async t => {
 test('a helper can answer without scrolling, however long the alert is', async t => {
     const page = await login(t, 'Gus');
     await page.evaluate(() => showIncomingAlert({
-        alertId: 'x', senderName: 'Sam', emergencyType: 'violence', description: 'word '.repeat(150), distance: '0.4 km', eta: '1 min',
+        alertId: 'x', senderName: 'Sam', emergencyType: 'unsafe', description: 'word '.repeat(150), distance: '0.4 km', eta: '1 min',
         location: { lat: 51.5, lng: -0.1 }, address: 'Near 7 Station Approach, Marylebone, London, NW1 5LA, United Kingdom'
     }));
     await page.waitForTimeout(400);

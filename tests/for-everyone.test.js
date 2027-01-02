@@ -60,7 +60,7 @@ test('so do the screens of an emergency, for the caller and the helper', async t
     await helper.waitForTimeout(400);
     await caller.click('#sosBtn');
     await check(caller, 'types');
-    await caller.click('.alert-type-btn[data-type=violence]');
+    await caller.click('.alert-type-btn[data-type=unsafe]');
     await check(caller, 'countdown');
     await caller.click('#sendAlertConfirm');
     await helper.locator('#incomingAlertModal.active').waitFor();
@@ -73,6 +73,10 @@ test('so do the screens of an emergency, for the caller and the helper', async t
     await caller.click('#cancelAlertBtn');
     await helper.locator('#alertOverModal.active').waitFor();
     await check(helper, 'over');
+    await helper.click('#alertOverOk');
+    await helper.evaluate(() => navigateTo('alerts'));
+    await helper.click('#alertsList >> text=Report a problem');
+    await check(helper, 'report');
 });
 
 test('with a keyboard only: the menu and the types work, and a window keeps the focus', async t => {

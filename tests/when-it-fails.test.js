@@ -78,6 +78,7 @@ test('logging in and registering without a connection can be tried again', async
     await page.fill('#loginCode', await server.codeFor(phone));
     await tryTwice('#codeForm button[type=submit]');
     await page.fill('#regName', 'Ann');
+    await page.check('[name=isAdult][value=yes]');
     await tryTwice('#registerForm button[type=submit]');
     await page.locator('#screen-home.active #userNameDisplay', { hasText: 'Ann' }).waitFor();
 });

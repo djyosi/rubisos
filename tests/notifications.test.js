@@ -224,6 +224,7 @@ async function registerAnswering(t, answer) {
         regName: 'New User', regDOB: '1990-01-01', regPostcode: 'N1 1AA', regStreet: '1 High St', regCity: 'London', regCountry: 'United Kingdom'
     })) await page.fill(`#${id}`, value);
     assert.deepEqual(await page.evaluate(() => asked), []);
+    await page.check('[name=isAdult][value=yes]');
     await page.click('#registerForm button[type=submit]');
     await page.locator('#screen-home.active').waitFor();
     assert.deepEqual(await page.evaluate(() => asked), [{ byTap: true, screen: 'screen-register' }]);

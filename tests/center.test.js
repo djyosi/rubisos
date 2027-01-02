@@ -278,6 +278,8 @@ test('on screen: an alert that still has no helper after a minute sounds again',
 
 test('on screen: a lost connection is obvious, and a reload stays logged in and asks to turn the sound on', async t => {
     const page = await openCenter(t);
+    // In the middle of changing to a WebSocket, close() waits for the end of that, which never comes offline
+    await page.waitForFunction(() => socket.io.engine.transport.name === 'websocket' && !socket.io.engine.upgrading);
     await page.context().setOffline(true);
     await page.evaluate(() => socket.io.engine.close());
     await page.locator('#problem', { hasText: 'NOT LIVE' }).waitFor();

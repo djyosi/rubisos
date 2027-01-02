@@ -15,7 +15,7 @@
   replace it silently.
 
 - Live "find the caller" map within 300 m: both people, distance, direction, a compass arrow, GPS accuracy, and
-  "Make their phone ring" (not for Violence or threat, Break-in and Feeling unsafe). In the web app both phones
+  "Make their phone ring" (not for Feeling unsafe). In the web app both phones
   need rubiSOS open on the screen, and GPS is good to about 5-10 m outdoors and worse indoors.
 
 ## Next phase: App Store app

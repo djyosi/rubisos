@@ -39,3 +39,5 @@ services:
         sync: false
       - key: CONTACT_EMAIL
         sync: false
+      - key: DEMO_CODE
+        sync: false

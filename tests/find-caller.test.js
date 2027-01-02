@@ -108,7 +108,7 @@ test("a helper can make the caller's phone ring, except where a noise is dangero
     await sender.locator('#toast', { hasText: 'Hal is looking for you' }).waitFor();
     await sender.waitForFunction(() => isSirenPlaying()); // the sound takes a moment to start
 
-    for (const type of ['violence', 'break-in', 'unsafe']) {
+    for (const type of ['unsafe']) {
         const quiet = await start(t, 100, type);
         await quiet.helper.click('#findBtn');
         assert.equal(await quiet.helper.locator('#ringBtn').isVisible(), false, type);

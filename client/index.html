@@ -15,10 +15,12 @@
     <link rel="stylesheet" href="/styles.css">
     <script src="app-name.js"></script>
     <script src="alert-types.js"></script>
+    <script src="report-reasons.js"></script>
     <script src="live-alerts.js"></script>
     <script src="phone-app.js"></script>
     <script src="attention.js"></script>
     <script src="find-caller.js"></script>
+    <script src="demo.js"></script>
 </head>
 <body class="is-guest">
     <svg style="display: none;">
@@ -192,6 +194,18 @@
                 </div>
             </details>
 
+            <fieldset class="form-group">
+                <legend class="form-title">Can neighbours ask you for help?</legend>
+                <label class="switch">
+                    <input type="radio" name="isAdult" value="yes" required>
+                    <span>Yes, and I am 18 or older</span>
+                </label>
+                <label class="switch">
+                    <input type="radio" name="isAdult" value="no">
+                    <span>No, or I am under 18<small>You can still send an SOS yourself.</small></span>
+                </label>
+            </fieldset>
+
             <h2 style="margin-bottom: 8px; font-size: 20px;">Who sees what</h2>
             <ul class="promise">
                 <li><strong>When you send an SOS</strong>, people nearby see your name and where you are. Those who come to help
@@ -215,7 +229,18 @@
         </div>
 
         <p id="connectionBar" class="danger-box" role="alert"></p>
+        <div id="blockedCard" role="alert" style="display: none;">
+            <p class="danger-box">Your account is blocked by the {{APP_NAME}} team. You cannot send an SOS or help others. In danger, call the emergency services.</p>
+            <a id="blockedCall" class="btn call-btn"></a>
+        </div>
         <!-- Small, so that the SOS button stays in view -->
+        <div id="ageCard" class="stat-card" style="display: none;">
+            <p><strong>Can neighbours ask you for help?</strong> Until you answer, no SOS reaches you.</p>
+            <div class="pair">
+                <button class="btn btn-primary" id="ageYes">Yes, I'm 18 or older</button>
+                <button class="btn btn-secondary" id="ageNo">No, or under 18</button>
+            </div>
+        </div>
         <div id="noAlertsCard" class="stat-card" style="display: none;">
             <p id="noAlertsText"></p>
             <button class="btn btn-secondary" id="noAlertsEnd">Turn on</button>
@@ -275,6 +300,10 @@
                 <button onclick="navigateTo('alerts')"><span class="stat-value" id="statResponded">0</span> helped by you</button>
             </div>
             <button class="btn btn-plain" id="homeTestSirenBtn" onclick="testSiren()">Test the siren</button>
+            <div class="stat-card" id="demoCard" style="display: none;">
+                <p><strong>Demo account.</strong> The neighbours here are simulated. Nothing you do reaches a real person.</p>
+                <button class="btn btn-secondary" id="practiceBtn" onclick="askPracticeSOS()" style="margin-top: 12px;">Get a neighbour's SOS</button>
+            </div>
         </div>
     </div>
 
@@ -404,7 +433,7 @@
         <div class="form-group">
             <label class="switch">
                 <input type="checkbox" id="settingsAvailable" checked>
-                <span><strong>I can help</strong><small>Off: nobody's SOS reaches you. You can still send your own.</small></span>
+                <span><strong id="availableText">I can help</strong><small>Off: nobody's SOS reaches you. You can still send your own.</small></span>
             </label>
             <label class="switch">
                 <input type="checkbox" id="settingsPush" checked>
@@ -440,6 +469,12 @@
         <button class="btn btn-secondary" id="pauseBtn"></button>
         <button class="btn btn-secondary" id="testSirenBtn" onclick="testSiren()">Test the siren</button>
         <button class="btn btn-secondary" onclick="navigateTo('home')">Back</button>
+
+        <div id="apartSection" style="display: none;">
+            <h2 style="margin: 32px 0 4px; font-size: 21px;">People kept apart from you</h2>
+            <p class="muted small">You do not get each other's SOS.</p>
+            <div id="apartList"></div>
+        </div>
 
         <h2 style="margin: 32px 0 10px; font-size: 21px;">Your account</h2>
         <button class="btn btn-secondary" id="logoutOthersBtn" onclick="logoutOthers()">Log out my other phones</button>
@@ -486,6 +521,7 @@
                 <button class="btn btn-success" id="acceptAlertBtn">I'm coming</button>
                 <button class="btn btn-secondary" id="declineAlertBtn">I can't help</button>
                 <button class="btn btn-secondary whole" id="closeAlertBtn" style="display: none;">Close</button>
+                <button class="btn btn-plain whole" id="reportAlertBtn" style="display: none;">Report a problem</button>
             </div>
         </div>
     </div>
@@ -541,13 +577,43 @@
         </div>
     </div>
 
+    <!-- REPORT A PERSON -->
+    <div class="alert-modal" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="reportTitle" tabindex="-1">
+        <form class="alert-content" id="reportForm">
+            <h2 id="reportTitle">Report a problem</h2>
+            <p class="danger-box" style="margin-top: 12px;">The team may not read this right away. In danger, call the emergency services.</p>
+            <div class="form-group" id="reportPersonGroup">
+                <label for="reportPerson">Who is it about?</label>
+                <select id="reportPerson" required></select>
+            </div>
+            <div class="form-group">
+                <label for="reportReason">What is wrong?</label>
+                <select id="reportReason" required></select>
+            </div>
+            <div class="form-group">
+                <label for="reportText">What happened? (optional)</label>
+                <textarea id="reportText" rows="3" maxlength="1000"></textarea>
+            </div>
+            <div class="form-group">
+                <label class="switch">
+                    <input type="checkbox" id="reportApart" checked>
+                    <span><strong>Keep us apart</strong><small>You will not get each other's SOS. You can undo this in Settings.</small></span>
+                </label>
+            </div>
+            <p class="muted small" style="margin-bottom: 14px;">They are not told that you reported them.</p>
+            <button class="btn btn-primary" id="reportSend">Send report</button>
+            <button type="button" class="btn btn-secondary" onclick="closeModal('reportModal')">Cancel</button>
+        </form>
+    </div>
+
     <!-- DELETE ACCOUNT -->
     <div class="alert-modal" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteTitle" tabindex="-1">
         <div class="alert-content">
             <h2 id="deleteTitle">Delete your account?</h2>
             <p style="margin: 10px 0;">This cannot be undone. Your name, phone number, profile, medical notes and location are deleted,
                 and all your phones are logged out. You will no longer get or send alerts.</p>
-            <p class="muted" style="margin-bottom: 20px;">Past alerts stay in the statistics, without your name, number, words or exact place.</p>
+            <p class="muted" style="margin-bottom: 20px;">Past alerts stay in the statistics, without your name, number, words or exact place.
+                If the team blocked you, or still has to look at a report about you, we keep your number in a scrambled form.</p>
             <button class="btn btn-secondary" onclick="closeModal('deleteModal')">Keep my account</button>
             <button class="btn btn-secondary btn-careful" id="deleteConfirmBtn" onclick="deleteAccount()">Delete it forever</button>
         </div>
@@ -641,10 +707,11 @@
             });
 
             // Alert type selection
-            document.getElementById('alertTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
+            const offeredTypes = Object.entries(ALERT_TYPES).filter(([, { joinedInto }]) => !joinedInto);
+            document.getElementById('alertTypes').innerHTML = offeredTypes.map(([type, { icon, label }]) => `
                 <button class="alert-type-btn" data-type="${type}"><span class="type-icon" aria-hidden="true">${icon}</span><span>${label}</span></button>
             `).join('');
-            document.getElementById('receiveTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
+            document.getElementById('receiveTypes').innerHTML = offeredTypes.map(([type, { icon, label }]) => `
                 <label class="switch">
                     <input type="checkbox" class="alert-type-checkbox" value="${type}" checked> <span>${icon} ${label}</span>
                 </label>
@@ -706,7 +773,7 @@
         // Connect to Socket.io
         function connectSocket() {
             showConnection(false);
-            socket = io(API_URL, { auth: { token: localStorage.getItem('rubisos_token') } });
+            socket = io(API_URL, describeConnection());
 
             socket.on('connect_error', (error) => {
                 logProblem('cannot connect', { error: error.message });
@@ -737,6 +804,8 @@
                 }
                 showConnection(false);
             });
+
+            socket.on('account-changed', () => registerWithServer()); // the team blocked us, or no longer does
 
             socket.on('registered', (data) => {
                 if (data.success) {
@@ -1003,7 +1072,7 @@
             if (!newVersionIsOut || document.hidden || !socket?.connected || Date.now() - lastUsedAt > 60000) return;
             const isActive = id => document.getElementById(id).classList.contains('active');
             const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
-            if (isTyping || pendingSOS || ['incomingAlertModal', 'findModal', 'screen-send-alert', 'screen-profile', 'screen-settings'].some(isActive)) return;
+            if (isTyping || pendingSOS || ['incomingAlertModal', 'findModal', 'reportModal', 'screen-send-alert', 'screen-profile', 'screen-settings'].some(isActive)) return;
             if (isActive('navigationModal')) sessionStorage.setItem('rubisos_directions_open', '1');
             location.reload();
         }
@@ -1203,6 +1272,7 @@
 
             const userData = {
                 name,
+                isAdult: document.querySelector('#registerForm [name=isAdult]:checked').value === 'yes',
                 dateOfBirth,
                 homeAddress: {
                     street: document.getElementById('regStreet').value,
@@ -1369,7 +1439,7 @@
 
         function setCallButtons() {
             const number = emergencyNumber(currentUser?.phone);
-            ['callEmergency', 'pendingCall'].forEach(id => {
+            ['callEmergency', 'pendingCall', 'blockedCall'].forEach(id => {
                 document.getElementById(id).href = `tel:${number}`;
                 document.getElementById(id).textContent = `Call ${number}`;
             });
@@ -1444,6 +1514,9 @@
 
             if (pendingSOS !== sos) {
                 trySOS(); // called off meanwhile, and perhaps another one was made
+            } else if (problem && currentUser?.isBlocked) {
+                logProblem('SOS not sent, the account is blocked');
+                showPendingSOS('Your SOS was NOT sent', `Your account is blocked. Call ${emergencyNumber(currentUser.phone)} now.`);
             } else if (problem) {
                 failedTries += 1;
                 logProblem('SOS not sent yet', { error: problem, tries: failedTries });
@@ -1835,6 +1908,7 @@
             document.getElementById('acceptAlertBtn').style.display = needsHelpers ? '' : 'none';
             document.getElementById('declineAlertBtn').style.display = needsHelpers ? '' : 'none';
             document.getElementById('closeAlertBtn').style.display = isReview ? '' : 'none';
+            document.getElementById('reportAlertBtn').style.display = isReview ? '' : 'none';
             showNote('alertEnough', needsHelpers ? '' : 'Enough people are helping, thank you');
             showNote('alertComing', responderCount > 0 ? `${responderCount === 1 ? '1 person is' : `${responderCount} people are`} helping` : '');
             document.getElementById('alertDistance').textContent = data.distance;
@@ -2141,6 +2215,7 @@
             document.getElementById('activeAlertSection').style.display = 'none';
             closeModal('incomingAlertModal');
             closeModal('navigationModal');
+            closeModal('reportModal');
             document.getElementById('registerForm').reset();
             document.getElementById('regAddressSelect').style.display = 'none';
             homeCoordinates = null;
@@ -2223,6 +2298,7 @@
                 const data = await api('/api/alerts/history');
                 if (!data.success) throw new Error(data.error);
                 
+                pastAlerts = data.alerts;
                 const container = document.getElementById('alertsList');
                 container.innerHTML = data.alerts.map(alert => `
                     <div class="stat-card">
@@ -2230,11 +2306,12 @@
                             <span class="card-title">${typeInfo(alert.type).icon} ${typeInfo(alert.type).label}</span>
                             <span class="muted">${{ active: 'Active', resolved: 'Over', cancelled: 'False alarm' }[alert.status]}</span>
                         </div>
-                        <p>${alert.isMine ? 'You asked for help' : `You helped ${escapeHtml(alert.senderName)}`}</p>
-                        <p>${escapeHtml(alert.address)}</p>
+                        <p class="break">${{ sender: 'You asked for help', helper: `You helped ${escapeHtml(alert.senderName)}`, asked: `${escapeHtml(alert.senderName)} asked for help` }[alert.role]}</p>
+                        ${alert.address ? `<p>${escapeHtml(alert.address)}</p>` : ''}
                         <p class="muted small">${formatTime(alert.createdAt)}, ${alert.responderCount === 1 ? '1 person' : `${alert.responderCount} people`} responded</p>
+                        ${describeReports(alert)}
                     </div>
-                `).join('') || describeEmpty('No alerts yet', 'The SOS alerts you send, and those you help with, are kept here.');
+                `).join('') || describeEmpty('No alerts yet', 'The SOS alerts you send, those you help with, and those you were asked about in the last week, are kept here.');
             } catch (error) {
                 console.error('Failed to load alerts:', error);
                 document.getElementById('alertsList').innerHTML = describeEmpty('Could not load', 'Check your connection and open this page again.');
@@ -2275,6 +2352,8 @@
             document.querySelectorAll('.alert-type-checkbox').forEach(box => {
                 box.checked = !currentUser.alertTypes || currentUser.alertTypes.includes(box.value);
             });
+            showHelperAge();
+            showApart();
             loadSleep();
             showPause();
         }
@@ -2293,6 +2372,9 @@
                 showToast('Choose two different times for your sleep', 'error');
                 return;
             }
+
+            // The words beside the box say that they are 18 or older
+            if (settings.canReceiveAlerts && !currentUser.isAdult) settings.isAdult = true;
 
             if (await saveAccount('settings', settings)) showToast('Settings saved!', 'success');
         }
@@ -2430,11 +2512,13 @@
         }
 
         function updateUserDisplay() {
+            showDemoCard();
             updateSoundHint();
             updateNotificationCard();
             setCallButtons();
             if (currentUser) {
                 showPause();
+                showAccountState();
                 document.getElementById('userNameDisplay').textContent = `Hello, ${currentUser.name}`;
                 document.getElementById('menuUserName').textContent = currentUser.name;
             }
@@ -2472,5 +2556,6 @@
         }
     </script>
     <script src="sleep-settings.js"></script>
+    <script src="reports.js"></script>
 </body>
 </html>

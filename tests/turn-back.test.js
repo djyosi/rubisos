@@ -97,8 +97,8 @@ test('a false alarm says so', async t => {
     await over(helper, 'false alarm').filter({ hasText: 'turn back' }).waitFor();
 });
 
-test('with violence the caller may be forced to say it: the helper can still call', async t => {
-    const { sender, helpers: [helper] } = await onTheWay(t, { type: 'violence' });
+test('when someone feels unsafe, the caller may be forced to say it: the helper can still call', async t => {
+    const { sender, helpers: [helper] } = await onTheWay(t, { type: 'unsafe' });
     await sender.click('#safeBtn');
     await over(helper, 'Ann says they are safe').waitFor();
     assert.equal(await helper.getAttribute('#alertOverCall', 'href'), `tel:${sender.phone}`);

@@ -87,7 +87,7 @@ h1, h2, h3 { line-height: 1.2; text-wrap: balance; }
 /* ---------- Forms ---------- */
 .form-group { margin-bottom: 20px; }
 .form-group > label:not(.switch), .form-title { display: block; margin-bottom: 6px; font-weight: 600; }
-.form-group input:not([type=checkbox]), .form-group select, .form-group textarea {
+.form-group input:not([type=checkbox], [type=radio]), .form-group select, .form-group textarea {
     width: 100%; min-height: 54px; padding: 12px 14px;
     border: 2px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 18px;
 }
@@ -98,7 +98,7 @@ h1, h2, h3 { line-height: 1.2; text-wrap: balance; }
 .form-group :is(input, select) + :is(input, select) { margin-top: 10px; }
 fieldset { border: 0; }
 .switch { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; padding: 10px 0; cursor: pointer; }
-.switch input[type=checkbox] { width: 26px; height: 26px; flex: none; accent-color: var(--porch); }
+.switch input:is([type=checkbox], [type=radio]) { width: 26px; height: 26px; flex: none; accent-color: var(--porch); }
 .switch small { margin-top: 0; }
 #receiveTypes .switch { align-items: center; padding: 8px 0; border-bottom: 1px solid var(--raised); }
 #loginCode { font-size: 26px; font-weight: 700; letter-spacing: 0.3em; }
@@ -129,7 +129,13 @@ button.stat-card { display: block; width: 100%; border: 0; text-align: left; cur
 .home-top { min-height: 48px; margin-bottom: 12px; padding-left: 64px; }
 .home-top h1 { font-size: 21px; line-height: 1.2; overflow-wrap: anywhere; display: flex; align-items: center; min-height: 48px; }
 /* The caller's own alert comes first, and a second SOS cannot be sent by mistake */
-#screen-home.has-alert .sos-container, #screen-home.has-alert .home-rest, #screen-home.has-alert #notificationCard { display: none !important; }
+#screen-home.has-alert .sos-container, #screen-home.has-alert .home-rest, #screen-home.has-alert #notificationCard, #screen-home.has-alert #ageCard { display: none !important; }
+
+#screen-home.is-blocked :is(.sos-container, .home-rest, #notificationCard, #activeAlertSection) { display: none !important; }
+#screen-home.is-asking #notificationCard { display: none !important; }
+#ageCard { padding: 12px 14px; }
+#ageCard p { margin-bottom: 10px; font-size: 16px; }
+#ageCard .btn { min-height: 48px; font-size: 16px; }
 
 /* The SOS button in its neighbourhood: each light is a helper, as far from the button as they really are */
 .rings { position: relative; width: min(100%, 340px, 52vh); aspect-ratio: 1; margin: 4px auto 0; }

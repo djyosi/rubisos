@@ -65,6 +65,8 @@
      characters. Operators need the password and a login code, every 12 hours. Without both settings
      the center stays closed. Logins, opened alerts and everything operators do are recorded (button "Who looked").
      Operators can handle an alert, alert helpers up to 25 km away, write notes, end an alert and see statistics.
+     **Reports** there shows what people report about each other, and blocks or unblocks someone. Nobody is warned
+     when a report comes in, so look there every day.
      **Test mode** there limits an SOS from chosen testers to the other testers, for 8 hours.
      The map comes from OpenStreetMap, which can see which area an operator is looking at.
 
@@ -122,6 +124,16 @@ Meta delivers them only with a payment method on file.
 At Meta, set the webhook's callback URL to `https://<your address>/api/whatsapp/webhook` and subscribe
 to the `messages` field. To change the number later, change `WHATSAPP_NUMBER` and `WHATSAPP_PHONE_ID`
 together and restart. Nobody has to log in again.
+
+## 🍏 Demo login for Apple's reviewer
+
+Set `DEMO_CODE` to 6 digits you make up, and restart. Then the number `+447700900900` logs in with that code. It is off
+without this setting.
+
+It opens a second server inside the first (`server/demo/`), with its own accounts in memory and simulated neighbours
+around the reviewer. It has no access to our database, and nothing there reaches a real person. Every login gets a new
+account; a restart ends them all. Its lines in the log start with `🍏 demo |`. Give the code only to Apple, and change it
+after the review. What to write to Apple is in `phone-app/store/`.
 
 ## 📱 Testing on Mobile
 
