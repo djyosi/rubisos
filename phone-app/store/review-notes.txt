@@ -1,7 +1,7 @@
 WHAT HELPHOOD IS
 A community app. Neighbours ask each other for a hand, and volunteers nearby can say "I'm coming". It is not an emergency service and does not provide, dispatch or contact one. It says so on registration, in the store text and under "Privacy and safety", and shows a button to call the local emergency number. Location is used to find neighbours who are close and to show the person who asked how far their helper is (5.1.5).
 
-It is not for reporting crime (1.7). Nothing is sent to or recorded for the police, and nothing about other people is published. For anything dangerous, the app tells people to call the police and to keep away.
+It is not for reporting crime (1.7). There is no type of request for a crime, only "Feeling unsafe". Nothing is sent to or recorded for the police, and nothing about other people is published. For anything dangerous, the app tells people to call the police and to keep away.
 
 DEMO LOGIN
 1. Phone number: +447700900900, then "Get a login code". You do not receive a message.

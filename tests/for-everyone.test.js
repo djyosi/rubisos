@@ -60,7 +60,7 @@ test('so do the screens of an emergency, for the caller and the helper', async t
     await helper.waitForTimeout(400);
     await caller.click('#sosBtn');
     await check(caller, 'types');
-    await caller.click('.alert-type-btn[data-type=violence]');
+    await caller.click('.alert-type-btn[data-type=unsafe]');
     await check(caller, 'countdown');
     await caller.click('#sendAlertConfirm');
     await helper.locator('#incomingAlertModal.active').waitFor();

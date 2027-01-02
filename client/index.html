@@ -646,10 +646,11 @@
             });
 
             // Alert type selection
-            document.getElementById('alertTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
+            const offeredTypes = Object.entries(ALERT_TYPES).filter(([, { joinedInto }]) => !joinedInto);
+            document.getElementById('alertTypes').innerHTML = offeredTypes.map(([type, { icon, label }]) => `
                 <button class="alert-type-btn" data-type="${type}"><span class="type-icon" aria-hidden="true">${icon}</span><span>${label}</span></button>
             `).join('');
-            document.getElementById('receiveTypes').innerHTML = Object.entries(ALERT_TYPES).map(([type, { icon, label }]) => `
+            document.getElementById('receiveTypes').innerHTML = offeredTypes.map(([type, { icon, label }]) => `
                 <label class="switch">
                     <input type="checkbox" class="alert-type-checkbox" value="${type}" checked> <span>${icon} ${label}</span>
                 </label>

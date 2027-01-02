@@ -9,6 +9,7 @@ const log = require('./services/log');
 const GeoService = require('./services/geolocation');
 const NotificationService = require('./services/notifications');
 const ALERT_TYPES = require('../client/alert-types');
+const { currentType, typesOf } = require('./services/types');
 const APP_NAME = require('../client/app-name');
 const { serveNamed, protectPages } = require('./services/pages');
 const { deleteAccount, findReasonToStay } = require('./services/delete-account');
@@ -153,7 +154,7 @@ function describeUser(user) {
         pausedUntil: isPaused(user) ? user.pausedUntil : null,
         sleep: sleepOf(user),
         pushEnabled: user.pushEnabled !== false,
-        alertTypes: user.alertTypes || Object.keys(ALERT_TYPES),
+        alertTypes: typesOf(user),
         shareMedical: Boolean(user.shareMedical),
         age: user.dateOfBirth ? Math.floor((new Date() - user.dateOfBirth) / 31536000000) : null
     };
@@ -287,7 +288,7 @@ function findProblem(alert, user) {
     if (!user.isOnline && !push.canPush(user)) return 'offline';
     if (!isAvailable(user)) return isPaused(user) ? 'paused' : 'switchedOff';
     if (alert.testers && !alert.testers.includes(user.phone)) return 'notTester';
-    if (user.alertTypes && !user.alertTypes.includes(alert.type)) return 'otherTypes';
+    if (!typesOf(user).includes(currentType(alert.type))) return 'otherTypes';
     return null;
 }
 const canAsk = (alert, user) => findProblem(alert, user) === null;
@@ -1257,7 +1258,7 @@ io.on('connection', (socket) => {
                 return;
             }
 
-            const type = Object.hasOwn(ALERT_TYPES, data.type) ? data.type : 'other';
+            const type = Object.hasOwn(ALERT_TYPES, data.type) ? currentType(data.type) : 'other';
             const alertId = crypto.randomUUID();
             const alert = {
                 alertId,

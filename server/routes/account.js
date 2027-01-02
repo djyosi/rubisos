@@ -2,6 +2,7 @@
 // They run behind the session check in index.js, which sets req.session.
 const express = require('express');
 const ALERT_TYPES = require('../../client/alert-types');
+const { withJoined } = require('../services/types');
 const GeoService = require('../services/geolocation');
 const { isPaused, PAUSE_FOR } = require('../services/availability');
 const { cleanSleep, isAsleep } = require('../services/sleep');
@@ -38,7 +39,7 @@ function createAccountRoutes({ users, alerts, describeUser, findNearby, countNea
         if (wantsPause === false) delete req.user.pausedUntil;
         if (sleep !== undefined) req.user.sleep = cleanSleep(sleep);
         if (pushEnabled !== undefined) req.user.pushEnabled = pushEnabled;
-        if (alertTypes !== undefined) req.user.alertTypes = [...new Set(alertTypes)];
+        if (alertTypes !== undefined) req.user.alertTypes = withJoined(alertTypes);
         res.json({ success: true, user: describeUser(req.user) });
     });
 

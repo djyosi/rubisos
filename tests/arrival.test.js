@@ -130,7 +130,7 @@ test('a helper on the way does not take the caller away from what they are writi
 
 test('where a noise is dangerous everything is silent, also as a notification', async t => {
     const heard = {};
-    for (const type of ['medical', 'violence']) {
+    for (const type of ['medical', 'unsafe']) {
         const [sender, helper] = await start(t, type, 'Hal');
         await card(sender, 'Hal is nearby').waitFor();
         const endpoint = `https://web.push.apple.com/${type}`;
@@ -152,6 +152,6 @@ test('where a noise is dangerous everything is silent, also as a notification', 
     const titles = ['⚠️ A helper can no longer come', '🚗 Hal is on the way to you', '📍 Hal has arrived'];
     assert.deepEqual(heard, {
         medical: { chimes: 3, pushes: titles },
-        violence: { chimes: 0, pushes: titles.map(title => `${title} (silent)`) }
+        unsafe: { chimes: 0, pushes: titles.map(title => `${title} (silent)`) }
     });
 });
