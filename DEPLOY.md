@@ -123,6 +123,16 @@ At Meta, set the webhook's callback URL to `https://<your address>/api/whatsapp/
 to the `messages` field. To change the number later, change `WHATSAPP_NUMBER` and `WHATSAPP_PHONE_ID`
 together and restart. Nobody has to log in again.
 
+## 🍏 Demo login for Apple's reviewer
+
+Set `DEMO_CODE` to 6 digits you make up, and restart. Then the number `+447700900900` logs in with that code. It is off
+without this setting.
+
+It opens a second server inside the first (`server/demo/`), with its own accounts in memory and simulated neighbours
+around the reviewer. It has no access to our database, and nothing there reaches a real person. Every login gets a new
+account; a restart ends them all. Its lines in the log start with `🍏 demo |`. Give the code only to Apple, and change it
+after the review. What to write to Apple is in `phone-app/store/`.
+
 ## 📱 Testing on Mobile
 
 Once deployed, access the app on your phone:

@@ -29,6 +29,7 @@ keep the Home Screen icon for alerts. The app says this too. A "Debug" build lea
 1. In the developer account, create a key for Apple Push Notifications service (APNs) and set `APPLE_PUSH_KEY` (the text of
    the .p8 file), `APPLE_PUSH_KEY_ID` and `APPLE_TEAM_ID` on the server.
 2. Xcode: Product > Archive, and upload it. TestFlight gives it to testers.
+3. The App Store page is ready in `store/`: texts, pictures, privacy answers and the notes for the reviewer.
 
 The App Store reviews apps by hand. It can refuse an app that is "only a website" (guideline 4.2); the location in the
 background and the alerts are what make this one more than that.
