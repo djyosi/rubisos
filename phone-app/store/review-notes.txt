@@ -21,7 +21,7 @@ WHY IT IS AN APP AND NOT A WEBSITE (4.2)
 Location sharing with the phone locked while someone is on the way (own native code, CLBackgroundActivitySession), which a website cannot do, and alerts through Apple Push Notification service.
 
 SAFETY OF PEOPLE (1.2)
-People do not see who their neighbours are. Names are shared only when somebody asks for help or comes to help. Only people who say they are 18 or older are asked to help. Menu > History > "Report a problem" reports a person. Unless you untick it, the two of you are then kept apart: neither gets the other's requests. Our team reads the reports and can block someone from the service.
+People do not see who their neighbours are. Names are shared only when somebody asks for help or comes to help. Only people who say they are 18 or older are asked to help. Menu > History > "Report a problem" reports a person. Unless you untick it, the two of you are then kept apart: neither gets the other's requests. Our team reads the reports and can block someone from the service. What you report in the demo stays in the demo.
 
 OUR TEAM
 A small team can see open requests, to support people and act on misuse. It does not dispatch anyone. The app says that the team may not be watching.

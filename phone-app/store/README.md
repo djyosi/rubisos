@@ -36,7 +36,7 @@ Data is collected: yes. Every type below: purpose **App Functionality** only, **
 | Device ID | The phone's address for notifications |
 | Product Interaction | Whether an alert was seen and what was answered |
 | Other Diagnostic Data | The technical record for finding faults |
-| Other Data Types | Date of birth, the 18+ answer, sleep times, settings, who is kept apart |
+| Other Data Types | Date of birth, the 18+ answer, sleep times, settings, who is kept apart or blocked |
 
 When the app keeps something new, change this list, `PrivacyInfo.xcprivacy` and `client/privacy.html` together.
 
