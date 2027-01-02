@@ -193,10 +193,11 @@ test('a paused helper gets nothing until they switch themselves on again or the 
 
 test('the pause is over by itself, and does not switch on someone who is not available', () => {
     const { isAvailable } = require('../server/services/availability');
-    assert.equal(isAvailable({ pausedUntil: 1000 }, 999), false);
-    assert.equal(isAvailable({ pausedUntil: 1000 }, 1000), true);
-    assert.equal(isAvailable({ canReceiveAlerts: false, pausedUntil: 1000 }, 1000), false);
-    assert.equal(isAvailable({}), true);
+    const adult = { isAdult: true };
+    assert.equal(isAvailable({ ...adult, pausedUntil: 1000 }, 999), false);
+    assert.equal(isAvailable({ ...adult, pausedUntil: 1000 }, 1000), true);
+    assert.equal(isAvailable({ ...adult, canReceiveAlerts: false, pausedUntil: 1000 }, 1000), false);
+    assert.equal(isAvailable(adult), true);
 });
 
 test('notes are kept for the center, and the phone app never gets them', async t => {

@@ -190,7 +190,7 @@ test('the profile is saved', async t => {
     assert.equal(await page.inputValue('#profileEmergencyName'), 'Mum');
 });
 
-test('the history shows alerts you sent and helped with, but not those of others', async t => {
+test('the history shows alerts you sent and helped with, and for a while those you were asked about, without the address', async t => {
     const at = place();
     const [sender, helper, other] = await Promise.all([login(t, 'Ann', at), login(t, 'Hal', at), login(t, 'Oth', at)]);
     await sendSOS(sender);
@@ -203,7 +203,11 @@ test('the history shows alerts you sent and helped with, but not those of others
         await page.locator('#alertsList', { hasText: text }).filter({ hasText: 'Medical' }).waitFor();
     }
     await go(other, 'alerts');
-    await other.locator('#alertsList', { hasText: 'No alerts yet' }).waitFor();
+    await other.locator('#alertsList', { hasText: 'Ann asked for help' }).waitFor();
+    assert.doesNotMatch(await other.textContent('#alertsList'), /\d+\.\d{4}/);
+    const stranger = await login(t, 'Str', at + 1);
+    await go(stranger, 'alerts');
+    await stranger.locator('#alertsList', { hasText: 'No alerts yet' }).waitFor();
 });
 
 test('nearby shows how far helpers are, without telling strangers who they are', async t => {

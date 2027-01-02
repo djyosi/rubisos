@@ -58,6 +58,7 @@ test('a postcode fills in its real city and country, and the account keeps its p
     await page.fill('#regStreet', '1 Test Road');
     await page.fill('#regName', 'Londoner');
     await page.fill('#regDOB', '1990-01-01');
+    await page.check('[name=isAdult][value=yes]');
     await page.click('#registerForm button[type=submit]');
     await page.locator('#screen-home.active').waitFor();
     const { homeAddress } = await page.evaluate(() => currentUser);

@@ -6,7 +6,7 @@ const GeoService = require('./services/geolocation');
 const serverLog = require('./services/log'); // log is the list of who looked
 const APP_NAME = require('../client/app-name');
 const { serveNamed } = require('./services/pages');
-const { isPaused, isAvailable, PAUSE_FOR } = require('./services/availability');
+const { isPaused, isAvailable, isBlocked, PAUSE_FOR } = require('./services/availability');
 const { isAsleep } = require('./services/sleep');
 const { describeStatistics, isTimeZone, PERIODS } = require('./center-statistics');
 const { MAX_TESTERS } = require('./center-test-mode');
@@ -44,7 +44,7 @@ const isSameText = (a, b) => {
 
 function createCenter({
     app, io, auth, users, alerts, sessions, log, endAlert, askForMore, updateSender, pushToCaller, cleanText, describeStage,
-    testMode
+    testMode, reports, blockedNumbers, moderation, tellAccountChanged
 }) {
     const operators = (process.env.OPERATOR_PHONES || '').split(',')
         .map(phone => phone.replace(/[^\d+]/g, '')).filter(isValidPhone);
@@ -132,9 +132,28 @@ function createCenter({
                 .slice(0, MAX_ENDED)
                 .map(describeAlert),
             helpers: describeHelpers(active),
-            testMode: testMode.describe()
+            testMode: testMode.describe(),
+            openReports: openReports().length
         };
     }
+
+    const openReports = () => Array.from(reports.values()).filter(r => r.status === 'open').sort((a, b) => a.at - b.at);
+    function describeReport(report) {
+        const about = moderation.findReported(report);
+        const reporter = moderation.findById(report.reporterId);
+        const isAlertKept = alerts.has(report.alertId);
+        return {
+            id: report.id, at: report.at, reason: report.reason, text: report.text,
+            alertId: isAlertKept ? report.alertId : null,
+            about: about ? about.name : 'Deleted account',
+            reporter: reporter ? reporter.name : 'Deleted account',
+            total: about ? Array.from(reports.values()).filter(r => moderation.findReported(r) === about).length : 1
+        };
+    }
+    const describeBlocked = () => [
+        ...Array.from(users.values()).filter(isBlocked).map(({ id, name, blocked }) => ({ id, name, ...blocked })),
+        ...Array.from(blockedNumbers, ([id, { at }]) => ({ id, name: 'Deleted account', at, why: '' }))
+    ].sort((a, b) => b.at - a.at);
 
     // Everyone who was alerted and is not helping. Their numbers are shown, and recorded, only when asked for.
     const ANSWERS = ['withdrew', 'seen', 'alerted', 'declined'];
@@ -265,6 +284,67 @@ function createCenter({
         testMode.switchOn(testers.map(({ phone }) => phone), req.session.phone);
         serverLog.info('🖥️ test mode on', { operator: describeOperator(req.session.phone), testers: testers.length });
         record(req.session.phone, `switched the test mode on for ${testers.map(({ name }) => name).join(', ')}`);
+        res.json({ success: true });
+    });
+
+    // Reports and blocked people
+    const refuse = (res, status, error) => res.status(status).json({ success: false, error });
+
+    app.get('/api/center/reports', requireOperator, (req, res) => {
+        record(req.session.phone, 'opened the reports');
+        res.json({ success: true, reports: openReports().map(describeReport), blocked: describeBlocked() });
+    });
+
+    app.post('/api/center/reports/close', requireOperator, (req, res) => {
+        const report = reports.get(req.body?.reportId);
+        if (report?.status !== 'open') return refuse(res, 409, 'This report is closed already');
+        record(req.session.phone, `closed the report about ${describeReport(report).about}`);
+        moderation.closeReport(report, 'no-action');
+        serverLog.info('🖥️ report closed', { operator: describeOperator(req.session.phone), reason: report.reason });
+        res.json({ success: true });
+    });
+
+    // Who would be blocked, so that the operator can check the name first
+    app.post('/api/center/block/find', requireOperator, (req, res) => {
+        const user = users.get(req.body?.phone);
+        if (!user) return refuse(res, 404, 'Nobody has registered with this number');
+        record(req.session.phone, `looked up ${user.name} to block them`);
+        res.json({ success: true, id: user.id, name: user.name });
+    });
+
+    // By the report about them, or by their account
+    app.post('/api/center/block', requireOperator, (req, res) => {
+        const { reportId, personId, why } = req.body || {};
+        const report = reports.get(reportId);
+        if (reportId && report?.status !== 'open') return refuse(res, 409, 'This report is closed already');
+        const user = report ? moderation.findReported(report) : moderation.findById(personId);
+        const reason = cleanText(why, 500);
+        if (!user && !report?.aboutNumber) return refuse(res, 404, 'This account does not exist');
+        if (!reason) return refuse(res, 400, 'Write down the reason');
+        if (user && operators.includes(user.phone)) return refuse(res, 409, 'This is an operator of the center. Take them off the list of operators first');
+        // Nobody may think that help is coming while it is not
+        if (user && Array.from(alerts.values()).some(a => a.status === 'active' && a.senderPhone === user.phone)) {
+            return refuse(res, 409, 'They have an active SOS. End it first');
+        }
+        record(req.session.phone, `blocked ${user ? user.name : 'Deleted account'}`);
+        serverLog.info('🖥️ account blocked', { operator: describeOperator(req.session.phone), user: user && serverLog.describeId(user.id) });
+        if (user) {
+            moderation.block(user, reason);
+            tellAccountChanged(user);
+        } else {
+            moderation.blockNumber(report.aboutNumber);
+        }
+        res.json({ success: true });
+    });
+
+    app.post('/api/center/unblock', requireOperator, (req, res) => {
+        const { personId } = req.body || {};
+        const name = moderation.unblock(personId);
+        if (!name) return refuse(res, 409, 'This person is not blocked');
+        record(req.session.phone, `unblocked ${name}`);
+        serverLog.info('🖥️ account unblocked', { operator: describeOperator(req.session.phone) });
+        const user = moderation.findById(personId);
+        if (user) tellAccountChanged(user);
         res.json({ success: true });
     });
 

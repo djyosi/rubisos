@@ -73,6 +73,10 @@ test('so do the screens of an emergency, for the caller and the helper', async t
     await caller.click('#cancelAlertBtn');
     await helper.locator('#alertOverModal.active').waitFor();
     await check(helper, 'over');
+    await helper.click('#alertOverOk');
+    await helper.evaluate(() => navigateTo('alerts'));
+    await helper.click('#alertsList >> text=Report a problem');
+    await check(helper, 'report');
 });
 
 test('with a keyboard only: the menu and the types work, and a window keeps the focus', async t => {

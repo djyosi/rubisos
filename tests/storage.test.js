@@ -252,3 +252,23 @@ test('an SOS that was left open while the server was off for hours wakes nobody 
     for (let i = 0; i < 120 && pushes('dozer').length === 0; i++) await wait(50);
     assert.deepEqual(pushes('dozer').map(p => p.isSilent), [true]);
 });
+
+test('a deleted account is gone from the database too, and a blocked number stays blocked after a restart', async t => {
+    const [operator, phone] = ['+447700100090', '+447700100199'];
+    Object.assign(env, { OPERATOR_PHONES: operator, CENTER_PASSWORD: 'correct horse battery' });
+    t.after(() => { delete env.OPERATOR_PHONES; delete env.CENTER_PASSWORD; });
+    await restart();
+    const token = await server.signUp(phone, 'Blocked Bob');
+    await server.request('POST', '/api/auth/request-code', { body: { phone: operator } });
+    const center = (await server.request('POST', '/api/center/login', {
+        body: { phone: operator, code: await server.codeFor(operator), password: 'correct horse battery' }
+    })).data.token;
+    const found = await server.request('POST', '/api/center/block/find', { token: center, body: { phone } });
+    assert.equal((await server.request('POST', '/api/center/block', { token: center, body: { personId: found.data.id, why: 'Test' } })).status, 200);
+    assert.equal((await server.request('DELETE', '/api/users/me', { token })).status, 200);
+    await restart();
+    const { rows } = await database.query('SELECT id, data::text AS json FROM rubisos_records');
+    assert.doesNotMatch(JSON.stringify(rows), /7700100199|Blocked Bob/);
+    const again = await server.request('POST', '/api/users/register', { token: await server.verifyPhone(phone), body: { name: 'Bob', isAdult: true } });
+    assert.equal(again.status, 403);
+});
